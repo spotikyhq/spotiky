@@ -1967,6 +1967,14 @@ function titleIn(html) {
   return null;
 }
 
+// A track's length in whole seconds, from the embed page data: "duration" is milliseconds
+function durationIn(html) {
+  const m = html.match(/"duration(?:_ms)?":\s*(\d{4,8})/);
+  if (!m) return null;
+  const secs = Math.round(Number(m[1]) / 1000);
+  return secs > 0 && secs < 36000 ? secs : null;
+}
+
 // Up to three artist names from an embed page: its data's "artists" list, else its artist links
 function artistsIn(html) {
   const names = [];
@@ -2018,7 +2026,8 @@ async function preview(url) {
   }
 
   try {
-    const [title, html] = await Promise.all([oembedTitle(trackId), embedPage(trackId)]);
+    const [oe, html] = await Promise.all([oembedData(trackId), embedPage(trackId)]);
+    const title = (oe && typeof oe.title === "string" && oe.title.trim()) || (html && titleIn(html));
     if (html == null && !title) {
       return json({ error: "Could not load embed page" }, 502);
     }
@@ -2034,9 +2043,14 @@ async function preview(url) {
       }
     }
 
+    // The playlist maker shows the cover, artist and length beside each song
+    const cover = (html && coverIn(html)) || coverFrom(oe);
     return json({
       preview_url: previewUrl,
-      name: title || (html && titleIn(html)) || null,
+      name: title || null,
+      artist: (html && artistsIn(html)) || null,
+      image: (cover && cover.url) || null,
+      duration: (html && durationIn(html)) || null,
       source: previewUrl ? "embed" : null,
     });
   } catch (err) {

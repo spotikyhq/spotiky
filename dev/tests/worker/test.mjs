@@ -24,6 +24,14 @@ check(st === 400, 'more than 50 codes -> 400');
 check(st === 503 && /set up/.test(body.error), 'no database bound yet -> 503 with a clear message');
 [st, body] = await get('/?id=' + ID, {});
 check(st === 200 && body.name === 'Blinding Lights' && body.preview_url === 'https://p.scdn.co/mp3-preview/abc123', 'preview route: name + preview MP3');
+// The playlist maker also wants the cover, artist and length
+globalThis.fetch = async (u) => String(u).includes('oembed')
+  ? new Response(JSON.stringify({ title: 'Nights', thumbnail_url: 'https://i.scdn.co/image/ab67616d00001e02abc' }), { status: 200 })
+  : new Response('<html><body><h2><a href="/artist/' + 'Z'.repeat(22) + '">Frank Ocean</a></h2>'
+      + '<script>window.x={"artists":[{"name":"Frank Ocean"}],"duration":307000}</script></body></html>', { status: 200 });
+[st, body] = await get('/?id=' + ID, {});
+check(st === 200 && body.artist === 'Frank Ocean' && body.duration === 307 && body.image === 'https://i.scdn.co/image/ab67616d0000b273abc',
+  `preview route: artist, ${body.duration}s and the 640px cover`);
 [st, body] = await get('/?id=bad', {});
 check(st === 400, 'preview route still rejects bad ids');
 const opt = await worker.fetch(new Request('https://w.dev/codes', { method: 'OPTIONS' }), env);
