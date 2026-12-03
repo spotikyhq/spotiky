@@ -75,6 +75,15 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     return page;
   };
   const calls = page => page.evaluate(() => window.__calls);
+  // The song box hides once its song is recognised (the title shows); editing it means revealing it,
+  // the way a tap on the title does. Tests set a song through here so a resolved row can be retyped.
+  const reveal = async (pg, inputSel) => {
+    const rowSel = (inputSel.match(/^(.*\.row[^ ]*)/) || [])[1] || '#rows .row:first-child';
+    const chip = pg.locator(rowSel + ' .chip');
+    try { if (await chip.isVisible()) await chip.click(); } catch (e) {}
+  };
+  const setSong = async (pg, inputSel, text) => { await reveal(pg, inputSel); await pg.fill(inputSel, text); };
+  const tokens = pg => pg.$$eval('#rows .row', rs => rs.filter(r => r.item).map(r => itemToken(r.item)));
   const loads = async page => (await calls(page)).filter(c => c.load).map(c => `${short(c.load)}@${c.at}`);
   const status = page => page.textContent('#status');
   const pathNow = page => page.evaluate(() => decodeURIComponent(location.pathname));
@@ -119,10 +128,10 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   {
     codeRequests = [];
     const page = await open('/💃🏽🌃1:23-1:25'); await wait(1300);
-    check((await loads(page))[0] === 'ID3@83' && await pathNow(page) === '/💃🏽🌃83-85' && await page.inputValue('#link') === '💃🏽🌃',
-      `the skin tone stays in the link and the link box: ${await pathNow(page)}`);
+    check((await loads(page))[0] === 'ID3@83' && await pathNow(page) === '/💃🏽🌃83-85' && await page.inputValue('#rows input.song') === '💃🏽🌃',
+      `the skin tone stays in the link and the song box: ${await pathNow(page)}`);
     check(codeRequests.flat().join() === '💃🌃', `…and the code is looked up without it: ${codeRequests.flat().join()}`);
-    await page.click('text="Copy link"'); await wait(150);
+    await page.click('#copyBtn'); await wait(150);
     check(await clip(page) === 'https://spotiky.com/💃🏽🌃83-85', `copy link keeps the tone: ${await clip(page)}`);
     await page.close();
   }
@@ -139,16 +148,16 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   {
     const page = await open('/');
     await page.waitForFunction(() => document.getElementById('status').textContent.includes('ready'));
-    await page.fill('#link', '夜光1:23-1:25');
-    await page.click('text=Play from timestamp'); await wait(300);
-    check((await loads(page))[0] === 'ID1@83', 'typing 夜光1:23-1:25 in the link box plays from 1:23');
-    await page.click('text="Copy link"'); await wait(150);
+    await setSong(page, '#rows input.song', '夜光1:23-1:25');
+    await page.click('#playBtn'); await wait(300);
+    check((await loads(page))[0] === 'ID1@83', 'typing 夜光1:23-1:25 in the song box plays from 1:23');
+    await page.click('#copyBtn'); await wait(150);
     check(await clip(page) === 'https://spotiky.com/夜光83-85', `copy link -> ${await clip(page)}`);
-    await page.fill('#link', 'https://spotiky.com/𓇰𓇶'); await page.fill('#time', '0:10'); await page.fill('#endTime', '0:12');
-    await page.click('text="Copy link"'); await wait(150);
-    check(await clip(page) === 'https://spotiky.com/𓇰𓇶10-12', `time boxes win over the link: ${await clip(page)}`);
-    await page.fill('#link', `https://open.spotify.com/track/${ID4}`); await page.fill('#time', '83'); await page.fill('#endTime', '');
-    await page.click('text="Copy link"'); await wait(150);
+    await setSong(page, '#rows input.song', 'https://spotiky.com/𓇰𓇶'); await wait(200); await page.fill('#rows .t-start', '0:10'); await page.fill('#rows .t-end', '0:12');
+    await page.click('#copyBtn'); await wait(150);
+    check(await clip(page) === 'https://spotiky.com/𓇰𓇶10-12', `time boxes set the clip: ${await clip(page)}`);
+    await setSong(page, '#rows input.song', `https://open.spotify.com/track/${ID4}`); await wait(200); await page.fill('#rows .t-start', '83'); await page.fill('#rows .t-end', '');
+    await page.click('#copyBtn'); await wait(150);
     check(await clip(page) === `https://open.spotiky.com/track/${ID4}$83`, 'Spotify links still copy the f→k link');
     await page.close();
   }
@@ -158,14 +167,14 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     codeRequests = [];
     const page = await open('/playlist/夜光.4-.8,海眸1.23-4.05, 𓇰𓇶3.23-3.24');
     await wait(700);
-    const vals = await page.$$eval('#rows input', els => els.map(e => e.value));
-    const infos = await page.$$eval('#rows .info', els => els.map(e => e.textContent));
+    const vals = await page.$$eval('#rows input.song', els => els.map(e => e.value));
+    const infos = await page.$$eval('#rows .row', rs => rs.map(r => r.meta ? `${r.meta.name} · ${rangeLabel(r.item)}` : r.querySelector('.info').textContent));
     check(vals.length === 4 && vals[3] === '', `your example opens as ${vals.length - 1} songs + an empty row`);
     check(infos[0] === 'Blinding Lights · 0:04–0:08' && infos[1] === 'Ocean Eyes · 1:23–4:05' && infos[2] === 'Midnight City · 3:23–3:24',
       `rows: "${infos.slice(0, 3).join('" | "')}"`);
     check(await pathNow(page) === '/playlist/夜光4-8,海眸83-245,𓇰𓇶203-204', `address bar: ${await pathNow(page)}`);
     check(codeRequests.length === 1 && codeRequests[0].length === 3, `all 3 codes looked up in ${codeRequests.length} request`);
-    await page.click('text=Copy playlist link'); await wait(150);
+    await page.click('#copyBtn'); await wait(150);
     check(await clip(page) === 'https://spotiky.com/playlist/夜光4-8,海眸83-245,𓇰𓇶203-204', `copy playlist link -> ${await clip(page)}`);
     await page.close();
   }
@@ -185,7 +194,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     const page = await open(`/playlist/夜光4-5,月光,${ID4}$10-11`);
     await wait(700);
     const nums = await page.$$eval('#rows .num', els => els.map(e => e.textContent));
-    const info2 = await page.$eval('#rows .row:nth-child(2) .info', e => [e.className, e.textContent]);
+    const info2 = await page.$eval('#rows .row:nth-child(2)', r => [r.querySelector('.info').className, r.meta ? `${r.meta.name} · ${rangeLabel(r.item)}` : r.querySelector('.info').textContent]);
     check(info2[0].includes('bad') && info2[1] === 'No song has the code 月光 yet' && nums.slice(0, 3).join(',') === '1,,2', 'an unknown code is flagged and left unnumbered');
     await page.click('text=Play playlist'); await wait(3600);
     check((await loads(page)).join(' → ') === `ID1@4 → ID4@10`, `mixed codes + IDs play, skipping the unknown one: ${(await loads(page)).join(' → ')}`);
@@ -196,9 +205,9 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     await page.click('#rows input');
     await page.evaluate(t => navigator.clipboard.writeText(t), '夜光.4-.8,海眸1.23-4.05, 𓇰𓇶3.23-3.24');
     await page.keyboard.press('Control+V'); await wait(400);
-    const vals = await page.$$eval('#rows input', els => els.map(e => e.value));
+    const vals = await page.$$eval('#rows input.song', els => els.map(e => e.value));
     check(vals.length === 4 && await pathNow(page) === '/playlist/夜光4-8,海眸83-245,𓇰𓇶203-204', 'pasting your example into the editor makes 3 rows');
-    await page.fill('#rows .row:last-child input', 'https://spotiky.com/海眸1:23');
+    await setSong(page, '#rows .row:last-child input.song', 'https://spotiky.com/海眸1:23');
     await wait(300);
     check((await pathNow(page)).endsWith(',海眸83'), 'a pasted spotiky.com code link becomes a row');
     await page.close();
@@ -206,7 +215,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   {
     const page = await open('/playlist/夜光.4-.8,🌃💡1.23-1.25, 𓇰𓇶3.23-3.24');
     await wait(700);
-    const infos = await page.$$eval('#rows .info', els => els.map(e => e.textContent));
+    const infos = await page.$$eval('#rows .row', rs => rs.map(r => r.meta ? `${r.meta.name} · ${rangeLabel(r.item)}` : r.querySelector('.info').textContent));
     check(infos[1] === 'Dreams · 1:23–1:25' && decodeURIComponent(await page.evaluate(() => location.pathname)) === '/playlist/夜光4-8,🌃💡83-85,𓇰𓇶203-204',
       `Chinese, emoji and hieroglyph codes mix in one playlist: ${decodeURIComponent(await page.evaluate(() => location.pathname))}`);
     await page.close();
@@ -215,7 +224,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     codeRequests = [];
     const page = await open('/playlist/💃🏿🌃1:23-1:25,🌃💡,💃🌃10');
     await wait(700);
-    const infos = await page.$$eval('#rows .info', els => els.map(e => e.textContent));
+    const infos = await page.$$eval('#rows .row', rs => rs.map(r => r.meta ? `${r.meta.name} · ${rangeLabel(r.item)}` : r.querySelector('.info').textContent));
     check(infos[0] === 'Midnight City · 1:23–1:25' && infos[2] === 'Midnight City · from 0:10' && await pathNow(page) === '/playlist/💃🏿🌃83-85,🌃💡,💃🌃10',
       `toned and plain emoji codes in a playlist: ${await pathNow(page)}`);
     check(codeRequests.flat().sort().join() === '🌃💡,💃🌃', `one lookup per code, without tones: ${codeRequests.flat().join()}`);
@@ -225,10 +234,10 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   }
   for (const [p, want, label] of [
     ['/playlist/夜光1,23-1,45', 'Blinding Lights · 1:23–1:45', 'decimal commas inside times'],
-    ['/playlist/夜光', 'Blinding Lights · whole song', 'a lone code is a one-song playlist'],
+    ['/playlist/夜光', 'Blinding Lights · whole song', 'a lone code opens as that song'],
   ]) {
     const page = await open(p); await wait(600);
-    const info = await page.$eval('#rows .row:first-child .info', e => e.textContent);
+    const info = await page.$eval('#rows .row:first-child', r => r.meta ? `${r.meta.name} · ${rangeLabel(r.item)}` : r.querySelector('.info').textContent);
     const notice = await page.isVisible('#spotifyPlaylistNotice');
     check(info === want && !notice, `${label}: "${info}"`);
     await page.close();
@@ -244,46 +253,44 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   {
     const page = await open('/');
     await page.waitForFunction(() => document.getElementById('status').textContent.includes('ready'));
-    const pasteInto = async (sel, text) => { await page.fill(sel, ''); await page.click(sel); await page.evaluate(t => navigator.clipboard.writeText(t), text); await page.keyboard.press('Control+V'); await wait(300); };
-    await pasteInto('#link', `https://spotiky.com/track/${ID1}$1:23-1:45`);
-    check(await page.inputValue('#time') === '1:23' && await page.inputValue('#endTime') === '1:45', 'pasting a Spotiky clip link into the song box shows its times');
-    await page.click('text=Play from timestamp'); await wait(300);
+    const pasteInto = async (sel, text) => { await reveal(page, sel); await page.fill(sel, ''); await page.click(sel); await page.evaluate(t => navigator.clipboard.writeText(t), text); await page.keyboard.press('Control+V'); await wait(300); };
+    await pasteInto('#rows input.song', `https://spotiky.com/track/${ID1}$1:23-1:45`);
+    check(await page.inputValue('#rows .t-start') === '1:23' && await page.inputValue('#rows .t-end') === '1:45', 'pasting a Spotiky clip link shows its times in the boxes');
+    await page.click('#playBtn'); await wait(300);
     check((await loads(page)).pop() === 'ID1@83', '…Play starts the clip at 1:23');
-    await page.click('text="Copy link"'); await wait(150);
+    await page.click('#copyBtn'); await wait(150);
     check(await clip(page) === `https://open.spotiky.com/track/${ID1}$83-105`, `…and Copy keeps the clip: ${short(await clip(page))}`);
-    await page.fill('#time', ''); await page.fill('#endTime', '');
-    await page.fill('#link', `https://open.spotiky.com/track/${ID4}?si=abc$1.23`);
-    await page.click('text="Copy link"'); await wait(150);
-    check(await clip(page) === `https://open.spotiky.com/track/${ID4}$83`, `a typed-in link uses its own start when the boxes are empty: ${short(await clip(page))}`);
-    await page.fill('#link', `https://spotiky.com/?track=${ID2}&t=1:23`);
-    await page.click('text=Play from timestamp'); await wait(300);
+    await pasteInto('#rows input.song', `https://open.spotiky.com/track/${ID4}?si=abc$1.23`);
+    await page.click('#copyBtn'); await wait(150);
+    check(await clip(page) === `https://open.spotiky.com/track/${ID4}$83`, `a pasted link keeps its own start: ${short(await clip(page))}`);
+    await pasteInto('#rows input.song', `https://spotiky.com/?track=${ID2}&t=1:23`);
+    await page.click('#playBtn'); await wait(300);
     check((await loads(page)).pop() === 'ID2@83', 'older ?track=ID&t=1:23 links work in the box');
-    await pasteInto('#link', 'https://spotiky.com/%F0%9F%8C%83%F0%9F%92%A11:23');
-    await page.click('text=Play from timestamp'); await wait(400);
-    check(await page.inputValue('#time') === '1:23' && (await loads(page)).pop() === 'ID4@83', 'a percent-encoded code link, as browsers copy it, plays from its time');
-    await page.fill('#link', `https://spotiky.com/playlist/${ID1}$4-8,夜光`);
-    await Promise.all([page.waitForURL(/\/playlist\//), page.click('text=Play from timestamp')]);
+    await pasteInto('#rows input.song', 'https://spotiky.com/%F0%9F%8C%83%F0%9F%92%A11:23');
+    await page.click('#playBtn'); await wait(400);
+    check(await page.inputValue('#rows .t-start') === '1:23' && (await loads(page)).pop() === 'ID4@83', 'a percent-encoded code link, as browsers copy it, plays from its time');
+    await pasteInto('#rows input.song', `https://spotiky.com/playlist/${ID1}$4-8,夜光`);
     await wait(600);
-    const vals = await page.$$eval('#rows input', els => els.map(e => e.value));
-    check(vals[0] === `${ID1}$4-8` && vals[1] === '夜光', `a Spotiky playlist link in the song box opens the playlist page: ${short(vals.filter(Boolean).join(', '))}`);
+    const vals = await tokens(page);
+    check(vals[0] === `${ID1}$4-8` && vals[1] === '夜光' && await pathNow(page) === `/playlist/${ID1}$4-8,夜光`, `a Spotiky playlist link brings in its songs: ${short(vals.filter(Boolean).join(', '))}`);
     await page.close();
   }
   {
     const page = await open('/playlist');
-    const pasteRow = async text => { const sel = '#rows .row:last-child input'; await page.click(sel); await page.evaluate(t => navigator.clipboard.writeText(t), text); await page.keyboard.press('Control+V'); await wait(600); };
+    const pasteRow = async text => { const sel = '#rows .row:last-child input.song'; await page.click(sel); await page.evaluate(t => navigator.clipboard.writeText(t), text); await page.keyboard.press('Control+V'); await wait(600); };
     await pasteRow(`https://spotiky.com/track/${ID1}$1:23`);   // copied from the song page's address bar
     await pasteRow('https://spotiky.com/%E6%B5%B7%E7%9C%B8.4-.8');   // 海眸.4-.8, percent-encoded as copied
     await pasteRow('https://spotiky.com/playlist/k7f%E6%98%9F%E5%BF%83');   // a playlist's short link: k7f星心
-    let rows = await page.$$eval('#rows .row', rs => rs.map(r => r.querySelector('.info').textContent));
+    let rows = await page.$$eval('#rows .row', rs => rs.map(r => r.meta ? `${r.meta.name} · ${rangeLabel(r.item)}` : r.querySelector('.info').textContent));
     check(rows.join(' | ') === 'Blinding Lights · from 1:23 | Ocean Eyes · 0:04–0:08 | Blinding Lights · 0:04–0:08 | Ocean Eyes · whole song | ',
       `song links, code links and a playlist's short link pasted into rows: ${rows.join(' | ')}`);
     check(await pathNow(page) === `/playlist/${ID1}$83,海眸4-8,${ID1}$4-8,${ID2}`, `address bar: ${short(await pathNow(page))}`);
-    await page.evaluate(t => { const i = document.querySelector('#rows .row:last-child input'); i.value = t; i.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: t, bubbles: true })); },
+    await page.evaluate(t => { const i = document.querySelector('#rows .row:last-child input.song'); i.value = t; i.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: t, bubbles: true })); },
       'https://spotiky.com/playlist/夜光,🌃💡');   // a phone keyboard's clipboard button sends no paste event
     await wait(500);
-    rows = await page.$$eval('#rows .row', rs => rs.map(r => r.querySelector('.info').textContent));
+    rows = await page.$$eval('#rows .row', rs => rs.map(r => r.meta ? `${r.meta.name} · ${rangeLabel(r.item)}` : r.querySelector('.info').textContent));
     check(rows.slice(4).join(' | ') === 'Blinding Lights · whole song | Dreams · whole song | ', `…and when a keyboard inserts a playlist link without pasting: ${rows.slice(4).join(' | ')}`);
-    await page.fill('#rows .row:last-child input', `https://open.spotiky.com/playlist/${'P'.repeat(22)}`);
+    await setSong(page, '#rows .row:last-child input.song', `https://open.spotiky.com/playlist/${'P'.repeat(22)}`);
     await wait(200);
     check((await page.textContent('#rows .row:last-child .info')).startsWith("That's a Spotify playlist link"), 'a Spotify playlist with f→k swapped still says playlists come later');
     await page.close();
@@ -297,7 +304,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     ['/playlist/k7f夜光', '/playlist/k7f星心', 'a wrong label still opens it and corrects itself'],
   ]) {
     const page = await open(p); await wait(700);
-    const vals = await page.$$eval('#rows input', els => els.map(e => e.value).filter(Boolean));
+    const vals = await tokens(page);
     const now = await pathNow(page);
     check(vals.join(',') === `${ID1}$4-8,${ID2}` && now === want, `${label.padEnd(44)} ${p.padEnd(26)} -> ${now}`);
     await page.close();
@@ -307,32 +314,29 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     check(/No playlist has this link/.test(await status(page)) && (await page.$$('#rows .row')).length === 1, `an unknown short link says so: "${await status(page)}"`);
     await page.close();
     const p2 = await open('/'); await p2.waitForFunction(() => document.getElementById('status').textContent.includes('ready'));
-    await p2.fill('#link', 'https://spotiky.com/playlist/k7f星心');
-    await Promise.all([p2.waitForURL(/\/playlist\//), p2.click('text=Play from timestamp')]);
-    await wait(700);
-    check((await p2.$$eval('#rows input', els => els.map(e => e.value).filter(Boolean))).join(',') === `${ID1}$4-8,${ID2}`, 'a short link in the song box opens the playlist');
+    const typeList = async (pg, text) => { await pg.click('#rows input.song'); await pg.evaluate(t => navigator.clipboard.writeText(t), text); await pg.keyboard.press('Control+V'); await wait(700); };
+    await typeList(p2, 'https://spotiky.com/playlist/k7f星心');
+    check((await tokens(p2)).join(',') === `${ID1}$4-8,${ID2}` && await pathNow(p2) === '/playlist/k7f星心',
+      'a short link in the song box expands into the playlist in place');
     await p2.close();
-    // A playlist's code on its own works in the song box too, with Play or Share
-    for (const [typed, want, how] of [['k7f星心', '/playlist/k7f星心', 'Play from timestamp'], ['K7F', '/playlist/k7f星心', 'Play from timestamp'], ['k7f-star-heart', '/playlist/k7f-star-heart', 'Share as a code']]) {
+    // A playlist's code on its own expands in the song box too
+    for (const [typed, want] of [['k7f星心', '/playlist/k7f星心'], ['K7F', '/playlist/k7f星心'], ['k7f-star-heart', '/playlist/k7f-star-heart']]) {
       const pb = await open('/'); await pb.waitForFunction(() => document.getElementById('status').textContent.includes('ready'));
-      await pb.fill('#link', typed);
-      await Promise.all([pb.waitForURL(/\/playlist\//), pb.click(`text=${how}`)]);
-      await wait(700);
-      const vals = (await pb.$$eval('#rows input', els => els.map(e => e.value).filter(Boolean))).join(',');
-      check(vals === `${ID1}$4-8,${ID2}` && await pathNow(pb) === want, `the bare code ${typed} in the song box + ${how} opens the playlist (${await pathNow(pb)})`);
+      await typeList(pb, typed);
+      const vals = (await tokens(pb)).join(',');
+      check(vals === `${ID1}$4-8,${ID2}` && await pathNow(pb) === want, `the bare code ${typed} in the song box expands into the playlist (${await pathNow(pb)})`);
       await pb.close();
     }
     {
       const pb = await open('/'); await pb.waitForFunction(() => document.getElementById('status').textContent.includes('ready'));
-      await pb.fill('#link', 'kzf星心');   // no digit: not a playlist ID
-      await pb.click('text=Play from timestamp'); await wait(300);
-      check(/Please enter a Spotify or Spotiky song link/.test(await status(pb)) && !/playlist/.test(pb.url()), `an ID without a digit isn't a playlist: "${await status(pb)}"`);
+      await setSong(pb, '#rows input.song', 'kzf星心'); await wait(200);   // no digit: not a playlist ID
+      check(/Not a Spotify song link/.test(await pb.textContent('#rows .row:first-child .info')) && !/playlist/.test(pb.url()), `an ID without a digit isn't a playlist: "${await pb.textContent('#rows .row:first-child .info')}"`);
       await pb.close();
     }
     const p3 = await open('/playlist/k7f星心'); await wait(700);
-    await p3.fill('#rows .row:nth-child(2) input', `${ID2}$10`); await wait(200);
+    await setSong(p3, '#rows .row:nth-child(2) input.song', `${ID2}$10`); await wait(200);
     check(await pathNow(p3) === `/playlist/${ID1}$4-8,${ID2}$10` && await p3.isHidden('#ownerBar'), 'someone else editing it gets the full link (and no Save button)');
-    await p3.click('text=Copy playlist link'); await wait(150);
+    await p3.click('#copyBtn'); await wait(150);
     check(await clip(p3) === `https://spotiky.com/playlist/${ID1}$4-8,${ID2}$10`, 'and Copy playlist link copies that');
     await p3.close();
   }
@@ -340,15 +344,16 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   {
     // A full Spotify link in a row becomes its track ID, times kept, after a paste or on leaving the box
     const page = await open('/playlist');
-    const pasteRow = async text => { const sel = '#rows .row:last-child input'; await page.click(sel); await page.evaluate(t => navigator.clipboard.writeText(t), text); await page.keyboard.press('Control+V'); await wait(600); };
+    const pasteRow = async text => { const sel = '#rows .row:last-child input.song'; await page.click(sel); await page.evaluate(t => navigator.clipboard.writeText(t), text); await page.keyboard.press('Control+V'); await wait(600); };
     await pasteRow(`https://open.spotify.com/track/${ID1}?si=4f1c2b9e8a7d4c3b`);
     await pasteRow(`https://open.spotify.com/track/${ID2}?si=abc&t=83`);
     await pasteRow('夜光.4-.8');
-    await page.fill('#rows .row:last-child input', `https://open.spotify.com/intl-fr/track/${ID1}`);
-    await page.press('#rows .row:last-child input', 'Tab'); await wait(300);
-    const vals = (await page.$$eval('#rows input', els => els.map(e => e.value))).filter(Boolean);
-    check(vals.join(',') === `${ID1},${ID2}$83,夜光.4-.8,${ID1}`, `Spotify links in rows shrink to the track ID (codes stay as typed): ${short(vals.join(', '))}`);
-    const infos = await page.$$eval('#rows .row .info', els => els.map(e => e.textContent).filter(Boolean));
+    await setSong(page, '#rows .row:last-child input.song', `https://open.spotify.com/intl-fr/track/${ID1}`);
+    await page.press('#rows .row:last-child input.song', 'Tab'); await wait(300);
+    const vals = (await page.$$eval('#rows input.song', els => els.map(e => e.value))).filter(Boolean);
+    check(vals.join(',') === `${ID1},${ID2},夜光,${ID1}` && (await tokens(page)).join(',') === `${ID1},${ID2}$83,夜光4-8,${ID1}`,
+      `Spotify links in rows shrink to the track ID, their clip moving to the boxes: ${short(vals.join(', '))}`);
+    const infos = await page.$$eval('#rows .row', rs => rs.filter(r => r.item).map(r => r.meta ? `${r.meta.name} · ${rangeLabel(r.item)}` : r.querySelector('.info').textContent));
     check(infos[0] === 'Blinding Lights · whole song' && infos[1] === 'Ocean Eyes · from 1:23', `and each still shows its song: ${infos.slice(0, 2).join(' | ')}`);
     await page.close();
   }
@@ -357,7 +362,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     const page = await open('/account'); await wait(600);
     const shown = await page.isVisible('#accountPanel #signInEmail');
     await page.click('#accountPanel .share-head button'); await wait(100);
-    check(shown && await page.isHidden('#accountPanel') && await pathNow(page) === '/account' && await page.isHidden('#trackView')
+    check(shown && await page.isHidden('#accountPanel') && await pathNow(page) === '/account' && await page.isHidden('#playlistView')
       && /Sign in to keep your playlists here/.test(await page.textContent('#collectionView')),
       `spotiky.com/account opens Sign in; closed, the collection page asks you to sign in (${await pathNow(page)})`);
     await page.click('#collectionView button >> text=Sign in'); await wait(100);

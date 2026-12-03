@@ -12,6 +12,10 @@
   <meta name="theme-color" content="#1DB954">
   <meta name="twitter:card" content="summary_large_image">
   <style>
+    .discord-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 0; }
+    .discord-row button.secondary { width: auto; margin: 0; padding: 10px 14px; font-size: 0.85rem; }
+    .discord-row .copy-discord { width: auto; margin: 0; padding: 4px 8px; background: none; color: #9a9a9a; font-size: 0.75rem; font-weight: 500; }
+    .discord-row .copy-discord:hover { background: none; color: #fff; text-decoration: underline; }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
     body {
@@ -61,14 +65,6 @@
     button.small:hover { background: #3e3e3e; }
     .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .pair > * { min-width: 0; }
-    /* Start and end side by side; the Now buttons sit inside the boxes once a song plays */
-    .mark-box { position: relative; margin-bottom: 12px; }
-    .mark-box input { display: block; margin: 0; }
-    .mark { display: none; position: absolute; right: 6px; top: 6px; bottom: 6px; width: auto; margin: 0; padding: 0 10px;
-            font-size: 0.8rem; font-weight: 600; border-radius: 6px; background: #3a3a3a; }
-    .mark:hover { background: #4a4a4a; }
-    .times.marking .mark { display: block; }
-    .times.marking input { padding-right: 62px; }
     .actions { margin-top: 10px; }
     .actions button { margin-top: 0; padding-left: 8px; padding-right: 8px; }
     #status {
@@ -113,12 +109,12 @@
     .draft-bar { background: #2a2414; border-color: #6b5a24; color: #f1e3b4; }
     .panel-link { display: inline-block; color: #1DB954; font-weight: 600; text-decoration: none; margin: 0 0 10px; }
     /* Liner notes: a line per song that shows while it plays */
-    .row .add-note { grid-column: 2; justify-self: start; width: auto; margin: 2px 0 0; padding: 2px 4px; background: none; color: #8a8a8a; font-size: 0.75rem; font-weight: 500; }
+    .row .add-note { align-self: start; width: auto; margin: 4px 0 0; padding: 2px 4px; background: none; color: #8a8a8a; font-size: 0.75rem; font-weight: 500; }
     .row .add-note:hover { background: none; color: #fff; }
-    .row textarea.note { grid-column: 2; width: 100%; margin: 4px 0 0; padding: 7px 10px; resize: none; border: none; border-radius: 6px; background: #1d1d1d;
+    .row textarea.note { width: 100%; margin: 6px 0 0; padding: 7px 10px; resize: none; border: none; border-radius: 6px; background: #1d1d1d;
                          color: #cfe9d6; font: inherit; font-size: 0.85rem; line-height: 1.35; }
     .row textarea.note:focus { outline: 2px solid #1DB954; }
-    .row .note-view { grid-column: 2; font-size: 0.8rem; color: #cfe9d6; padding: 2px 2px 0; font-style: italic; }
+    .row .note-view { font-size: 0.8rem; color: #cfe9d6; padding: 2px 2px 0; font-style: italic; }
     .liner { margin: 2px 0 0; font-size: 0.9rem; color: #cfe9d6; font-style: italic; }
     .name-row { display: flex; flex-wrap: wrap; gap: 8px; margin: -4px 0 12px; }
     .name-row button { width: auto; margin: 0; }
@@ -142,18 +138,77 @@
     .formats dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
     code { background: #282828; padding: 2px 6px; border-radius: 4px; font-size: 0.85em; }
 
-    /* Playlist: one song per row */
-    .row { display: grid; grid-template-columns: 22px 1fr 36px; column-gap: 8px; align-items: center; margin-bottom: 10px; }
-    .row .num { color: #b3b3b3; text-align: right; font-size: 0.85rem; font-variant-numeric: tabular-nums; cursor: pointer; user-select: none; }
-    .row input { margin: 0; padding: 12px 14px; }
-    .row .remove { width: 36px; height: 36px; margin: 0; padding: 0; background: transparent; color: #777; font-size: 1rem; font-weight: 400; }
-    .row .remove:hover { background: #282828; color: #fff; }
-    .row .info { grid-column: 2; font-size: 0.8rem; color: #b3b3b3; padding: 4px 2px 0; }
+    /* One list for one song or many. A row is one line: [cover] [song] [start]–[end] [✕].
+       The song shows as its title and artist once it's recognised; tapping it edits the link. */
+    .rows-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+    .pl-count { font-size: 0.8rem; color: #8a8a8a; font-variant-numeric: tabular-nums; }
+    .row { display: grid; grid-template-columns: 16px 40px minmax(0, 1fr) auto 28px; grid-template-areas: "drag lead main times remove";
+           align-items: center; column-gap: 8px; margin-bottom: 6px; padding: 6px; border-radius: 10px;
+           border: 1px solid transparent; transition: background .12s, border-color .12s; }
+    body.song-mode .row { grid-template-columns: 40px minmax(0, 1fr) auto 28px; grid-template-areas: "lead main times remove"; }
+    .row.resolved { background: #181818; border-color: #262626; }
+    .row.dragging { opacity: 0.5; }
+    .row .drag { grid-area: drag; width: 16px; height: 36px; margin: 0; padding: 0; background: none; border: none;
+                 color: #5c5c5c; font-size: 0.95rem; line-height: 36px; cursor: grab; touch-action: none; }
+    .row .drag:hover { color: #cfcfcf; background: none; }
+    .row .drag:active { cursor: grabbing; }
+    .row .drag:focus-visible { outline: 2px solid #1DB954; border-radius: 4px; color: #cfcfcf; }
+    body.song-mode .row .drag { display: none; }
+    .row .lead { grid-area: lead; position: relative; width: 40px; height: 40px; border-radius: 6px; background: #282828; overflow: hidden;
+                 cursor: pointer; display: grid; place-items: center; }
+    .row .cover { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .row .num { position: relative; z-index: 1; color: #b3b3b3; font-size: 0.85rem; font-weight: 600; font-variant-numeric: tabular-nums; user-select: none; }
+    .row.has-cover .num { position: absolute; bottom: 0; right: 0; min-width: 15px; padding: 0 3px; font-size: 0.68rem; line-height: 14px;
+                          text-align: center; color: #fff; background: rgba(0,0,0,0.7); border-top-left-radius: 5px; }
+    body.song-mode .row .num { display: none; }
+    .row .lead .play-ic { position: absolute; inset: 0; display: none; place-items: center; background: rgba(0,0,0,0.45); color: #fff; font-size: 0.95rem; }
+    .row:not(.empty) .lead:hover .play-ic, .row:not(.empty) .lead:focus-visible .play-ic { display: grid; }
+    .row .lead:focus-visible { outline: 2px solid #1DB954; }
+    /* an empty row: a dashed "+" slot that says a song goes here */
+    .row.empty .lead { background: none; border: 1px dashed #3a3a3a; cursor: text; }
+    .row.empty .lead::after { content: "+"; color: #6a6a6a; font-size: 1.2rem; line-height: 1; }
+    .row.empty .drag, .row.empty .remove { visibility: hidden; }
+    .row .main { grid-area: main; min-width: 0; display: flex; flex-direction: column; }
+    .row input.song { margin: 0; padding: 9px 12px; }
+    /* the recognised song: title over artist, tap to change it */
+    .row .chip { display: flex; flex-direction: column; align-items: stretch; width: 100%; min-width: 0; margin: 0; padding: 2px 6px; text-align: left;
+                 background: none; border-radius: 6px; cursor: text; font-weight: 400; line-height: 1.3; }
+    .row .chip:hover { background: #222; }
+    .row .chip:focus-visible { outline: 2px solid #1DB954; }
+    .row .chip .title { color: #fff; font-weight: 600; font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row .chip .artist { color: #9a9a9a; font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row .chip .artist:empty { display: none; }
+    .row .info { font-size: 0.78rem; color: #b3b3b3; padding: 3px 2px 0; }
     .row .info:empty { display: none; }
     .row .info.bad { color: #f15e6c; }
-    .row.playing .num { color: #1DB954; font-weight: 700; }
-    .row.playing input { box-shadow: inset 0 0 0 2px #1DB954; }
-    .row-help { font-size: 0.8rem; color: #666; margin: 4px 0 8px; }
+    /* start and end: small boxes, still 16px text so phones don't zoom into them */
+    .row .times { grid-area: times; display: flex; align-items: center; gap: 3px; }
+    .row .times input { width: 50px; margin: 0; padding: 9px 2px; text-align: center; font-variant-numeric: tabular-nums; }
+    .row .times input::placeholder { color: #6a6a6a; font-size: 0.8rem; }
+    .row .times input.bad { box-shadow: inset 0 0 0 1px #f15e6c; }
+    .row .tsep { color: #666; font-size: 0.85rem; }
+    #rows:not(.single) .row.empty .times { display: none; }
+    #rows:not(.single) .row.empty .main { grid-column: main-start / times-end; }
+    .row .remove { grid-area: remove; width: 28px; height: 28px; margin: 0; padding: 0; background: transparent; color: #777; font-size: 0.95rem; font-weight: 400; }
+    .row .remove:hover { background: #282828; color: #fff; }
+    /* Under the song that's playing: set its start or end to where it is now */
+    .now-line { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; }
+    .now-line button { width: auto; margin: 0; padding: 4px 10px; font-size: 0.75rem; font-weight: 600; background: #2c2c2c; border-radius: 99px; }
+    .now-line button:hover { background: #3a3a3a; }
+    .row.playing { border-color: #1DB954; }
+    .row.playing .num { color: #1DB954; }
+    .row.playing.has-cover .num { color: #fff; background: #1DB954; }
+    /* phones: a little narrower everywhere so the title keeps room */
+    @media (max-width: 420px) {
+      .row { grid-template-columns: 14px 36px minmax(0, 1fr) auto 26px; column-gap: 6px; padding: 5px; }
+      body.song-mode .row { grid-template-columns: 36px minmax(0, 1fr) auto 26px; }
+      .row .lead { width: 36px; height: 36px; }
+      .row .times input { width: 46px; }
+      .row .remove { width: 26px; }
+    }
+    @media (prefers-reduced-motion: reduce) { .row { transition: none; } }
+    details.formats-more summary { cursor: pointer; color: #b3b3b3; width: max-content; }
+    details.formats-more[open] summary { margin-bottom: 4px; }
     .notice { margin: 16px 0; background: #181818; border-radius: 12px; padding: 16px; font-size: 0.9rem; color: #b3b3b3; }
     .notice strong { display: block; color: #fff; margin-bottom: 4px; }
     .notice a { display: inline-block; margin-top: 12px; padding: 10px 16px; border-radius: 8px; background: #1DB954; color: #fff; font-weight: 600; text-decoration: none; }
@@ -220,72 +275,25 @@
     <h1>Spotiky</h1>
     <button id="accountBtn" class="account-btn" type="button" onclick="toggleAccount()">Sign in</button>
   </header>
-  <p class="subtitle" id="subtitle">Play any Spotify track from a specific timestamp</p>
+  <p class="subtitle" id="subtitle">Play Spotify songs from any moment: one song, or a whole list</p>
   <div id="accountPanel" class="share account" hidden></div>
 
-  <div class="top-notes" id="trackHint">
-    <p><a href="/playlist">Make a playlist →</a><span class="sep">·</span>Log into Spotify in this browser for full songs; otherwise you'll hear a preview.</p>
-    <dl class="formats">
-      <dt>Share link</dt><dd><code>open.spotiky.com/track/ID$83</code></dd>
-      <dt>Clip</dt><dd><code>open.spotiky.com/track/ID$1:23-1:45</code></dd>
-      <dt>Code</dt><dd><code>spotiky.com/夜光1:23-1:45</code></dd>
-    </dl>
+  <div class="top-notes" id="editorHint">
+    <p>Paste a song link or a Spotiky code and set where it starts and ends. Add more songs to make a playlist.</p>
+    <p>Log into Spotify in this browser for full songs; otherwise you'll hear a preview.</p>
+    <details class="formats-more">
+      <summary>Link formats</summary>
+      <dl class="formats">
+        <dt>Song</dt><dd><code>open.spotiky.com/track/ID$83</code></dd>
+        <dt>Clip</dt><dd><code>open.spotiky.com/track/ID$1:23-1:45</code></dd>
+        <dt>Code</dt><dd><code>spotiky.com/夜光1:23-1:45</code></dd>
+        <dt>Playlist</dt><dd><code>spotiky.com/playlist/ID1$83,夜光1:23-1:45,ID3</code></dd>
+      </dl>
+    </details>
   </div>
-  <div class="top-notes" id="playlistHint" hidden>
-    <p><a href="/">← Play a single song</a><span class="sep">·</span>Playlists play full songs and exact clips when you're logged into Spotify in this browser.</p>
-    <p>The link is the playlist: <code>spotiky.com/playlist/ID1$83,夜光1:23-1:45,ID3</code></p>
-  </div>
 
-  <section id="trackView">
-    <label for="link">Song link or code</label>
-    <input id="link" placeholder="Spotify or Spotiky link, or a Spotiky code" autocomplete="off">
-
-    <!-- Start and end side by side. Once a song plays, each gets a Now button: "the song is here" -->
-    <div class="pair times" id="times">
-      <div>
-        <label for="time">Start time</label>
-        <div class="mark-box">
-          <input id="time" placeholder="1:23 · $83" autocomplete="off">
-          <button class="mark" type="button" onclick="markTime('time')" aria-label="Set start to now" title="Set the start to where the song is now">Now</button>
-        </div>
-      </div>
-      <div>
-        <label for="endTime">End time <span class="optional">(optional)</span></label>
-        <div class="mark-box">
-          <input id="endTime" placeholder="1:45" autocomplete="off">
-          <button class="mark" type="button" onclick="markTime('endTime')" aria-label="Set end to now" title="Set the end to where the song is now">Now</button>
-        </div>
-      </div>
-    </div>
-
-    <button onclick="play()">Play from timestamp</button>
-    <!-- The player sits right under Play, so it's on screen when the song starts. On the playlist
-         page this whole block moves under that page's Play buttons. -->
-    <div id="playerBlock">
-      <div id="status">Waiting for player…</div>
-      <div id="linerNote" class="liner" hidden></div>
-      <button id="replayBtn" class="secondary" hidden></button>
-
-      <div id="loginPrompt" class="notice" hidden>
-        <strong>Log in to Spotify to hear this playlist</strong>
-        Spotify only plays full songs, and your exact clips, to listeners who are logged in. After logging in, come back here and press Play playlist.
-        <br><a href="https://accounts.spotify.com/login" target="_blank" rel="noopener">Log in to Spotify</a>
-      </div>
-
-      <div id="embed"></div>
-
-      <div id="previewPlayer">
-        <div id="previewLabel">Preview</div>
-        <audio id="previewAudio" controls playsinline></audio>
-      </div>
-    </div>
-    <div class="pair actions">
-      <button class="secondary" onclick="copyShareLink()">Copy link</button>
-      <button class="secondary" onclick="shareTrack()">Share as a code</button>
-    </div>
-  </section>
-
-  <section id="playlistView" hidden>
+  <!-- The page is one list: a single song plays, copies and shares as a song; two or more as a playlist -->
+  <section id="playlistView">
     <div id="spotifyPlaylistNotice" class="notice" hidden>
       <strong>Spotify playlist links aren't supported yet</strong>
       They're coming in a later version. For now, paste the songs' links below, or open the playlist on Spotify.
@@ -306,18 +314,36 @@
         <button id="saveListBtn" class="small" type="button" onclick="saveOwnedPlaylist()" disabled>Save changes</button>
       </span>
     </div>
-    <div class="label">Songs</div>
+    <div class="rows-head" id="rowsHead" hidden><div class="label">Songs</div><span class="pl-count" id="plCount"></span></div>
     <div id="rows"></div>
-    <p class="row-help">Paste song links or Spotiky codes, one at a time or several at once. Add a start like <code>$1:23</code> or a clip like <code>$1:23-1:45</code>. After a code, the time can go right after it: <code>夜光1:23-1:45</code> or <code>🌃💡1:23-1:45</code>.</p>
 
-    <button onclick="playPlaylist(0)">Play playlist</button>
+    <button id="playBtn" onclick="playAll()">Play</button>
     <div class="pair" id="plControls" hidden>
       <button class="secondary" onclick="plStep(-1)">⏮ Previous</button>
       <button class="secondary" onclick="plStep(1)">Next ⏭</button>
     </div>
+    <!-- The player sits right under Play, so it's on screen when the song starts -->
+    <div id="playerBlock">
+      <div id="status">Waiting for player…</div>
+      <div id="linerNote" class="liner" hidden></div>
+      <button id="replayBtn" class="secondary" hidden></button>
+
+      <div id="loginPrompt" class="notice" hidden>
+        <strong>Log in to Spotify to hear this playlist</strong>
+        Spotify only plays full songs, and your exact clips, to listeners who are logged in. After logging in, come back here and press Play playlist.
+        <br><a href="https://accounts.spotify.com/login" target="_blank" rel="noopener">Log in to Spotify</a>
+      </div>
+
+      <div id="embed"></div>
+
+      <div id="previewPlayer">
+        <div id="previewLabel">Preview</div>
+        <audio id="previewAudio" controls playsinline></audio>
+      </div>
+    </div>
     <div class="pair actions">
-      <button class="secondary" onclick="copyPlaylistLink()">Copy playlist link</button>
-      <button class="secondary" onclick="sharePlaylist()">Share as a code</button>
+      <button class="secondary" id="copyBtn" onclick="copyCurrentLink()">Copy link</button>
+      <button class="secondary" id="shareBtn" onclick="shareCurrent()">Share as a code</button>
     </div>
   </section>
 
@@ -331,9 +357,9 @@
     const PREVIEW_WORKER = "https://spotiky-preview.spotikyhq.workers.dev";
     const SHARE_BASE = "https://open.spotiky.com";   // track links mirror open.spotify.com
     const SITE_BASE = "https://spotiky.com";         // playlist and code links don't need open.
-    const view = /^\/playlist(\/|$)/i.test(location.pathname) ? 'playlist' : /^\/account\/?$/i.test(location.pathname) ? 'account' : 'track';
-    // The player goes under the page's own Play buttons: on the playlist page, under Play playlist
-    if (view === 'playlist') document.getElementById('plControls').after(document.getElementById('playerBlock'));
+    // spotiky.com/account is your collection; every other address opens the list, with a song,
+    // a code or a playlist in it ('playlist' names that list editor, one song or many)
+    const view = /^\/account\/?$/i.test(location.pathname) ? 'account' : 'playlist';
 
     let controller = null;
     let pendingAction = null;   // runs once the Spotify player is ready
@@ -544,13 +570,13 @@
 
     // Puts a link on the clipboard; resolves to whether that worked. The link can be a promise,
     // so the copy starts inside the tap (Safari only allows it there) and fills in once ready.
-    function writeLink(link, forDiscord = false) {
+    function writeLink(link, forDiscord = false, plainText = false) {
       const ready = Promise.resolve(link);
       const text = ready.then(l => forDiscord ? discordLink(l) : asciiLink(l));
       const plainCopy = () => text.then(t => navigator.clipboard.writeText(t)).then(() => true, () => false);
       if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
         const parts = { 'text/plain': text.then(t => new Blob([t], { type: 'text/plain' })) };
-        if (!forDiscord) {
+        if (!forDiscord && !plainText) {
           parts['text/html'] = ready.then(l => new Blob([`<a href="${escapeHtml(asciiLink(l))}">${escapeHtml(prettyLink(l))}</a>`], { type: 'text/html' }));
         }
         return navigator.clipboard.write([new ClipboardItem(parts)]).then(() => true, plainCopy);
@@ -715,7 +741,7 @@
       const t = performance.now();
       const pos = d.position || 0, dur = d.duration || 0, playing = !d.isPaused;
       seen = { pos, at: t, playing };
-      if (playing && view === 'track') document.getElementById('times').classList.add('marking');
+      if (playing && currentRow) showNowLine(currentRow);
 
       if (playing && pos > 500) {   // the embed is really playing
         clearTimeout(fallbackTimer);
@@ -762,9 +788,10 @@
       showProgress(c, pos, dur, playing);
     }
 
-    // ---- Single track page ------------------------------------------------------
-    function play(trackId = null, seconds = null, end = null, code = null) {
-      if (!trackId) return playFromInputs();
+    // ---- One song ---------------------------------------------------------------
+    // A list with one song plays it the way the song page did: from its start to its end, with a
+    // preview for listeners who aren't logged into Spotify, and a Replay button after a clip.
+    function play(trackId, seconds, end = null, code = null) {
       end = cleanEnd(seconds, end);
 
       currentTrackId = trackId;
@@ -772,9 +799,7 @@
       document.getElementById('previewAudio').src = '';
 
       // Clean shareable URL (a code link stays a code link)
-      history.replaceState(null, '', code
-        ? `/${code}${codeSuffix(seconds, end)}`
-        : `/track/${trackId}$${seconds}` + (end != null ? `-${end}` : ''));
+      history.replaceState(null, '', songPath({ id: trackId, code, start: seconds, end }));
       setTimeout(revealPlayer, 300);   // after a phone's keyboard has closed
 
       if (!controller) {
@@ -796,6 +821,13 @@
       });
     }
 
+    // A song's own address: /track/ID$83-105, or its code's: /夜光83-105
+    function songPath(it) {
+      if (it.code) return `/${it.code}${codeSuffix(it.start, it.end)}`;
+      const t = codeSuffix(it.start, it.end);
+      return `/track/${it.id}` + (t ? '$' + t : '');
+    }
+
     // The player sits right under Play. On a screen too short for it, bring it into view, just
     // far enough that all of it shows.
     function revealPlayer() {
@@ -804,150 +836,78 @@
       if (r.bottom > window.innerHeight || r.top < 0) block.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
 
-    // What the link box asks for: { code, start, end }, { id, start, end }, { list } for a
-    // Spotiky playlist link, or null. The link's own start and end count unless the time
-    // boxes say otherwise, so a copied spotiky.com/track/ID$1:23-1:45 keeps its clip.
-    function readTrackBox() {
-      const raw = document.getElementById('link').value;
-      const list = spotikyList(raw);
-      if (list) return { list };
-      const found = parseCodeText(raw) || parseTrackText(raw);
-      if (!found) {
-        const short = parsePlaylistLink(raw);   // a playlist's short code on its own: 5mh夜歌, 5mh
-        return short ? { list: short.id + short.label } : null;
-      }
-      const timeBox = document.getElementById('time').value.trim();
-      const endBox = document.getElementById('endTime').value.trim();
-      const start = parseTime(timeBox || found.time || '0');
-      return { code: found.code || null, id: found.id || null, start, end: cleanEnd(start, endBox || found.end) };
-    }
-
-    // Says what's wrong with the link box, or opens a pasted Spotiky playlist on its own page
-    function trackBoxProblem(want, forShare) {
-      if (want && want.list) {
-        location.assign('/playlist/' + want.list + (forShare ? '#share' : ''));
-        return true;
-      }
-      if (want) return false;
-      const raw = document.getElementById('link').value.trim();
-      setStatus(!raw ? 'Enter a song first'
-        : /playlist[/:]/i.test(raw) ? "That's a Spotify playlist link. Those are coming in a later version, so paste its songs on the playlist page for now."
-        : 'Please enter a Spotify or Spotiky song link, track ID or Spotiky code');
-      return true;
-    }
-
-    // The Play button: a Spotify or Spotiky link, an ID, or a Spotiky code (times can follow a code)
-    async function playFromInputs() {
-      const want = readTrackBox();
-      if (trackBoxProblem(want)) return;
-      if (want.code) {
-        const id = await resolveTrackCode(want.code);
-        if (id) play(id, want.start, want.end, want.code);
-        return;
-      }
-      play(want.id, want.start, want.end);
-    }
-
-    // Finds the song for a code on the track page, or says why it can't
-    async function resolveTrackCode(code) {
-      setStatus(`Looking up ${code}…`);
-      try {
-        const rec = await lookupCode(code);
-        if (rec) return rec.id;
-        setStatus(`No song has the code ${code} yet.`);
-      } catch (e) {
-        setStatus("Couldn't look up that code right now. Try again in a moment.");
-      }
-      return null;
-    }
-
     function clipEnded(c) {
       controller.pause();
+      markPlaying(null);
       setStatus(`Clip ended (${formatTime(c.start)}–${formatTime(c.end)})`);
-      showReplay('↺ Replay clip', () => play(c.id, c.start, c.end, c.code));
+      showReplay('↺ Replay clip', () => { if (currentRow) markPlaying(currentRow); play(c.id, c.start, c.end, c.code); });
     }
 
-    // The Now buttons in the time boxes: use where the song is right now
-    function markTime(field) {
-      if (!seen) {
+    // ---- The song that played last keeps the Now buttons: set its start or end to where it is ----
+    let currentRow = null;
+    const nowLine = (() => {
+      const box = document.createElement('div');
+      box.className = 'now-line';
+      box.hidden = true;
+      box.innerHTML = '<button type="button" aria-label="Set start to now" title="Set the start to where the song is now">Start here</button>'
+        + '<button type="button" aria-label="Set end to now" title="Set the end to where the song is now">End here</button>';
+      box.children[0].addEventListener('click', () => markTime('start'));
+      box.children[1].addEventListener('click', () => markTime('end'));
+      return box;
+    })();
+    function setCurrentRow(row) {
+      if (row !== currentRow) nowLine.hidden = true;
+      currentRow = row;
+      if (row) row.querySelector('.main').append(nowLine);
+      else nowLine.remove();
+    }
+    function showNowLine(row) {
+      if (row.isConnected && nowLine.parentNode === row.querySelector('.main')) nowLine.hidden = false;
+    }
+    function markTime(which) {
+      const row = currentRow;
+      if (!row || !seen) {
         setStatus('Play the song first, then tap this at the right moment');
         return;
       }
       const ms = seen.pos + (seen.playing ? performance.now() - seen.at : 0);
       const value = formatTime(ms / 1000);
-      document.getElementById(field).value = value;
-      setStatus(`${field === 'time' ? 'Start' : 'End'} set to ${value}`);
+      (which === 'start' ? startBox(row) : endBox(row)).value = value;
+      onTimesInput(row);
+      setStatus(`${which === 'start' ? 'Start' : 'End'} set to ${value}`);
     }
 
-    function copyShareLink() {
-      const want = readTrackBox();
-      if (want && want.list) return copyLink(`${SITE_BASE}/playlist/${want.list}`);
-      if (trackBoxProblem(want)) return;
-      if (want.code) return copyLink(`${SITE_BASE}/${want.code}${codeSuffix(want.start, want.end)}`);
-      copyLink(buildShareUrl(want.id, want.start, want.end));
-    }
-
-    // Pasting a link that has a start or a clip puts its times in the boxes, replacing the old ones
-    document.getElementById('link').addEventListener('paste', e => {
-      const text = (e.clipboardData || window.clipboardData).getData('text');
-      const found = !spotikyList(text) && (parseCodeText(text) || parseTrackText(text));
-      if (!found || !found.time) return;
-      const start = parseTime(found.time), end = cleanEnd(start, found.end);
-      document.getElementById('time').value = formatTime(start);
-      document.getElementById('endTime').value = end != null ? formatTime(end) : '';
-    });
-
-    function fillTrackInputs(link, time, end) {
-      document.getElementById('link').value = link;
-      document.getElementById('time').value = time;
-      document.getElementById('endTime').value = end || '';
-    }
-
-    function readUrlAndPlay() {
-      // Code links: /夜光83-105 or /track/夜光1:23-1:45
-      const coded = parseCodePath(window.location.pathname + window.location.search);
+    // The song an address names, written the way a row holds it: /track/ID$83-105, /夜光83-105,
+    // and the older #track/ID.83 and ?track=ID&t=83 links. Null when it names none.
+    function songFromUrl() {
+      const coded = parseCodePath(location.pathname + location.search);
       if (coded) {
-        const time = coded.time || '0';
-        const start = parseTime(time);
-        const end = cleanEnd(start, coded.end);
-        fillTrackInputs(coded.code, time, end != null ? coded.end : '');
-        resolveTrackCode(coded.code).then(id => { if (id) play(id, start, end, coded.code); });
-        return;
+        const start = parseTime(coded.time || '0');
+        return itemToken({ code: coded.code, start, end: cleanEnd(start, coded.end) });
       }
-
-      // Share links: /track/ID plus times (no time = play from the start)
-      const share = parseShareUrl(window.location.href);
-      if (share) {
-        const time = share.time || '0';
-        const start = parseTime(time);
-        const end = cleanEnd(start, share.end);
-        fillTrackInputs(share.id, time, end != null ? share.end : '');
-        play(share.id, start, end);
-        return;
+      const shared = parseShareUrl(location.href);
+      if (shared) {
+        const start = parseTime(shared.time || '0');
+        return itemToken({ id: shared.id, start, end: cleanEnd(start, shared.end) });
       }
-
-      // Legacy hash
-      const hash = window.location.hash.slice(1);
-      const hashMatch = hash.match(/^track\/([a-zA-Z0-9]{22})\.(\d+)$/);
-      if (hashMatch) {
-        const id = hashMatch[1];
-        const sec = parseInt(hashMatch[2], 10);
-        fillTrackInputs(id, sec, '');
-        play(id, sec);
-        return;
-      }
-
-      // Classic query
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('track')) {
-        const id = extractTrackId(params.get('track'));
+      const hash = location.hash.slice(1).match(/^track\/([a-zA-Z0-9]{22})\.(\d+)$/);
+      if (hash) return itemToken({ id: hash[1], start: parseInt(hash[2], 10), end: null });
+      const params = new URLSearchParams(location.search);
+      const id = extractTrackId(params.get('track'));
+      if (id) {
         const r = parseRange('&t=' + (params.get('t') || '0'));
-        const time = r.time || '0';
-        const start = parseTime(time);
-        const end = cleanEnd(start, r.end);
-        fillTrackInputs(params.get('track'), time, end != null ? r.end : '');
-        if (id) play(id, start, end);
+        const start = parseTime(r.time || '0');
+        return itemToken({ id, start, end: cleanEnd(start, r.end) });
       }
+      return null;
+    }
+
+    // A song's link opens as the list's one song, and starts playing
+    function openSong(token) {
+      addRow(token);
+      addRow('');
+      onRowsChanged();
+      playSong();
     }
 
     // ---- Playlists --------------------------------------------------------------
@@ -1022,18 +982,19 @@
       return it.start ? `from ${formatTime(it.start)}` : 'whole song';
     }
 
-    // Song names come from the preview Worker; at most 3 lookups at a time
+    // A song's name, artist, cover and length come from the preview Worker; at most 3 lookups at a time
     const nameCache = new Map();
     const nameQueue = [];
     let nameLookups = 0;
-    function trackName(id) {
+    function trackMeta(id) {
       if (!nameCache.has(id)) {
         nameCache.set(id, new Promise(resolve => {
           const run = () => {
             nameLookups++;
             fetch(`${PREVIEW_WORKER}/?id=${id}`)
               .then(r => r.json())
-              .then(data => resolve(data.name || null), () => resolve(null))
+              .then(d => resolve(d && d.name ? { name: d.name, artist: d.artist || null, image: d.image || null, duration: d.duration || null } : null),
+                    () => resolve(null))
               .finally(() => {
                 nameLookups--;
                 if (nameQueue.length) nameQueue.shift()();
@@ -1044,19 +1005,31 @@
       }
       return nameCache.get(id);
     }
+    // collection.js (a shared classic script) asks for just the name
+    function trackName(id) { return trackMeta(id).then(m => (m && m.name) || null); }
 
     function addRow(value = '', after = null, focus = false) {
       const row = document.createElement('div');
       row.className = 'row';
-      row.innerHTML = '<span class="num" title="Play from this song"></span>'
-        + '<input autocomplete="off" enterkeyhint="next" placeholder="Paste a song link or Spotiky code">'
-        + '<button class="remove" type="button" title="Remove" aria-label="Remove song">✕</button>'
-        + '<div class="info"></div>'
-        + '<button class="add-note" type="button" hidden>+ Liner note</button>'
-        + '<textarea class="note" rows="1" maxlength="140" hidden placeholder="Liner note: shows while this song plays" aria-label="Liner note"></textarea>'
-        + '<div class="note-view" hidden></div>';
+      row.innerHTML = '<button class="drag" type="button" aria-label="Reorder song (hold and drag, or use Alt and the arrow keys)" title="Drag to reorder">⠿</button>'
+        + '<div class="lead" tabindex="0" role="button" title="Play from this song" aria-label="Play from this song">'
+        +   '<img class="cover" alt="" hidden><span class="num"></span><span class="play-ic" aria-hidden="true">▶</span></div>'
+        + '<div class="main">'
+        +   '<input class="song" autocomplete="off" enterkeyhint="next" placeholder="Song link or code" aria-label="Song link or Spotiky code">'
+        +   '<button class="chip" type="button" hidden><span class="title"></span><span class="artist"></span></button>'
+        +   '<div class="info"></div>'
+        +   '<button class="add-note" type="button" hidden>+ Liner note</button>'
+        +   '<textarea class="note" rows="1" maxlength="140" hidden placeholder="Liner note: shows while this song plays" aria-label="Liner note"></textarea>'
+        +   '<div class="note-view" hidden></div>'
+        + '</div>'
+        + '<div class="times">'
+        +   '<input class="t-start" autocomplete="off" placeholder="Start" aria-label="Start time" title="Start, like 1:23">'
+        +   '<span class="tsep" aria-hidden="true">–</span>'
+        +   '<input class="t-end" autocomplete="off" placeholder="End" aria-label="End time" title="End (optional), like 1:45">'
+        + '</div>'
+        + '<button class="remove" type="button" title="Remove" aria-label="Remove song">✕</button>';
       row.note = '';
-      const input = row.querySelector('input');
+      const input = songInput(row);
       input.value = value;
       const noteBox = row.querySelector('textarea.note');
       row.querySelector('.add-note').addEventListener('click', () => { row.noteOpen = true; refreshNote(row); noteBox.focus(); });
@@ -1067,29 +1040,70 @@
       input.addEventListener('input', onRowInput);
       input.addEventListener('change', () => tidyRow(row));
       input.addEventListener('keydown', onRowKey);
+      // leaving the song box shows the song again (after change has tidied it)
+      input.addEventListener('blur', () => setTimeout(() => { row.editing = false; updateRowLook(row); }, 0));
+      row.querySelector('.chip').addEventListener('click', () => editRowSong(row));
+      for (const box of row.querySelectorAll('.times input')) {
+        box.addEventListener('input', () => onTimesInput(row));
+        box.addEventListener('change', () => tidyTimes(row));
+        box.addEventListener('keydown', e => onTimesKey(e, row));
+      }
       row.querySelector('.remove').addEventListener('click', () => removeRow(row));
-      row.querySelector('.num').addEventListener('click', () => playFromRow(row));
+      const lead = row.querySelector('.lead');
+      lead.addEventListener('click', () => row.classList.contains('empty') ? input.focus() : playFromRow(row));
+      lead.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); playFromRow(row); } });
+      wireRowDrag(row);
       rowsEl.insertBefore(row, after ? after.nextSibling : null);
       refreshRow(row);
+      tidyRow(row);
+      refreshLayout();
       if (focus) input.focus();
       return row;
     }
 
+    // The song box changed: which song is it now? Times typed with the song (ID$1:23-1:45) count
+    // until they move into the time boxes; otherwise the boxes hold them.
     function refreshRow(row) {
-      const info = row.querySelector('.info');
-      const item = parseItem(row.querySelector('input').value);
-      row.item = item && !item.error ? item : null;
-      info.classList.toggle('bad', !!(item && item.error));
-      if (!item) { info.textContent = ''; return; }
-      if (item.error) { info.textContent = item.error; return; }
-      if (item.list) { lookupRowList(row, item); return; }
-      if (item.code) { lookupRowCode(row, item); return; }
-      showRowSong(row, item);
+      const input = songInput(row), info = row.querySelector('.info');
+      const text = input.value;
+      const parsed = parseItem(text);
+      row.classList.toggle('empty', !text.trim());
+      info.classList.toggle('bad', !!(parsed && parsed.error));
+      const key = songKey(parsed);
+      if (key && key === row.songKey && row.item) {   // the same song: only its times changed
+        syncTimes(row);
+        return;
+      }
+      // another song doesn't keep the last one's clip (a blank row keeps times typed before its song)
+      if (row.songKey && key !== row.songKey && !textTimes(text)) setRowTimes(row, 0, null);
+      if (share && !share.playlist) closeShare();   // the open song card was for the old song
+      row.songKey = key;
+      row.item = parsed && !parsed.error ? parsed : null;
+      row.meta = null;
+      clearRowSong(row);
+      info.textContent = parsed && parsed.error ? parsed.error : '';
+      if (row.item) {
+        syncTimes(row);
+        if (row.item.list) lookupRowList(row, row.item);
+        else if (row.item.code) lookupRowCode(row, row.item);
+        else showRowSong(row, row.item);
+      }
+      updateRowLook(row);
+    }
+    const songKey = it => !it || it.error ? null : it.list ? 'l:' + it.list : it.code ? 'c:' + stripTones(stripVS(it.code)) : 'i:' + it.id;
+
+    // A row looks like a plain box until its song is recognised; then it shows the cover, title and artist
+    function clearRowSong(row) {
+      row.classList.remove('resolved', 'has-cover');
+      const cover = row.querySelector('.cover');
+      cover.hidden = true; cover.removeAttribute('src');
+      row.querySelector('.chip .title').textContent = '';
+      row.querySelector('.chip .artist').textContent = '';
     }
 
     // ---- Liner notes: one line per song of your own playlist, shown while it plays ------------
     // You write them on your playlists (and on a new one while signed in); everyone else reads them.
-    const notesEditable = () => view === 'playlist' && !!session && (!listLink || listLink.mine);
+    const notesEditable = () => view === 'playlist' && !!session && (!listLink || listLink.mine) && !songMode();
     function refreshNote(row) {
       const edit = notesEditable(), song = !!row.item, has = !!(row.note && row.note.trim());
       row.querySelector('.add-note').hidden = !(edit && song && !has && !row.noteOpen);
@@ -1140,7 +1154,7 @@
     function keepDraft() {
       if (view !== 'playlist' || !draftKey || draftOffer) return;
       if (draftKey === 'new') {
-        const items = rowsList();
+        const items = songRows().length > 1 ? rowsList() : '';   // one song isn't a playlist in progress
         setDraft('new', items ? { items, notes: currentNotes(), at: Date.now() } : null);
       } else if (listLink && listLink.mine && listLink.id === draftKey) {
         setDraft(draftKey, listChanged() || notesChanged() ? { items: rowsList(), notes: currentNotes(), at: Date.now() } : null);
@@ -1182,11 +1196,187 @@
     }
 
     function showRowSong(row, item) {
-      const info = row.querySelector('.info');
-      info.textContent = rangeLabel(item);
-      trackName(item.id).then(name => {
-        if (name && row.item === item) info.textContent = `${name} · ${rangeLabel(item)}`;
+      trackMeta(item.id).then(meta => {
+        if (row.item !== item || !meta) return;
+        item.duration = meta.duration || null;
+        row.meta = meta;
+        row.querySelector('.chip .title').textContent = meta.name;
+        row.querySelector('.chip .artist').textContent = meta.artist || '';
+        const cover = row.querySelector('.cover');
+        if (meta.image) { cover.src = meta.image; cover.hidden = false; row.classList.add('has-cover'); }
+        row.classList.add('resolved');
+        updateChipLabel(row);
+        updateRowLook(row);
+        updateSummary();
       });
+    }
+    function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+
+    // ---- A row's song box and time boxes ------------------------------------------------------
+    const songInput = row => row.querySelector('input.song');
+    const startBox = row => row.querySelector('input.t-start');
+    const endBox = row => row.querySelector('input.t-end');
+
+    // Times written in the song box itself (ID$1:23-1:45, 夜光83), or null
+    function textTimes(text) {
+      const s = String(text || '').trim();
+      if (!s || parsePlaylistLink(s)) return null;
+      const f = parseCodeText(s) || parseTrackText(s);
+      return f && f.time != null ? f : null;
+    }
+
+    function setRowTimes(row, start, end) {
+      startBox(row).value = start ? formatTime(start) : '';
+      endBox(row).value = end != null ? formatTime(end) : '';
+    }
+
+    // The row's song takes its start and end from the boxes (or from its own text, until that's tidied)
+    function syncTimes(row) {
+      const it = row.item;
+      if (!it || it.list) return;
+      const own = textTimes(songInput(row).value), endIn = endBox(row);
+      let bad = false;
+      if (own) {
+        it.start = parseTime(own.time || '0');
+        it.end = cleanEnd(it.start, own.end);
+      } else {
+        const sb = startBox(row).value.trim(), eb = endIn.value.trim();
+        it.start = sb ? parseTime(sb) : 0;
+        it.end = cleanEnd(it.start, eb || null);
+        bad = !!eb && it.end == null;
+      }
+      endIn.classList.toggle('bad', bad);
+      endIn.title = bad ? 'The end needs to be after the start' : 'End (optional), like 1:45';
+      updateChipLabel(row);
+    }
+
+    function onTimesInput(row) {
+      if (share && !share.playlist) closeShare();
+      syncTimes(row);
+      onRowsChanged();
+    }
+    // Leaving a time box writes it the usual way: 83 -> 1:23
+    function tidyTimes(row) {
+      const it = row.item;
+      if (!it || it.list) return;
+      const s = startBox(row), e = endBox(row);
+      if (s.value.trim()) s.value = formatTime(it.start);
+      if (e.value.trim() && it.end != null) e.value = formatTime(it.end);
+    }
+    function onTimesKey(e, row) {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      if (e.target === startBox(row)) endBox(row).focus();
+      else nextEmptyRow(row);
+    }
+
+    // Tidy the song box once it's done: a full link becomes just the song's ID (or code), and any
+    // times in it move into the time boxes, replacing what they held
+    function tidyRow(row) {
+      const it = row.item;
+      if (!it || it.list) return;
+      const input = songInput(row);
+      if (textTimes(input.value)) setRowTimes(row, it.start, it.end);
+      const bare = it.code || it.id;
+      if (bare && input.value.trim() !== bare) input.value = bare;
+      syncTimes(row);
+    }
+
+    // The song box shows as the song (title and artist) once it's recognised and isn't being edited
+    function updateRowLook(row) {
+      const input = songInput(row), chip = row.querySelector('.chip');
+      const asSong = !!row.meta && !row.editing && document.activeElement !== input;
+      chip.hidden = !asSong;
+      input.hidden = asSong;
+    }
+    function editRowSong(row) {
+      row.editing = true;
+      updateRowLook(row);
+      const input = songInput(row);
+      input.focus();
+      input.select();
+    }
+    function updateChipLabel(row) {
+      const it = row.item, meta = row.meta;
+      if (!it || !meta) return;
+      const by = meta.artist ? ` by ${meta.artist}` : '';
+      const chip = row.querySelector('.chip');
+      chip.setAttribute('aria-label', `${meta.name}${by}, ${rangeLabel(it)}. Change song`);
+      chip.title = `${meta.name}${by}`;
+    }
+
+    // Puts this text in a row's song box as if it had been pasted there
+    function setRowText(row, text) {
+      songInput(row).value = text;
+      refreshRow(row);
+      tidyRow(row);
+    }
+
+    // ---- Reorder: drag the handle, or focus it and press Alt with an arrow key --------------------
+    function wireRowDrag(row) {
+      const handle = row.querySelector('.drag');
+      handle.addEventListener('pointerdown', e => startRowDrag(e, row, handle));
+      handle.addEventListener('keydown', e => {
+        if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); moveRow(row, e.key === 'ArrowDown' ? 1 : -1); handle.focus(); }
+      });
+    }
+    function renumber() {
+      let n = 0;
+      for (const r of rowsEl.children) r.querySelector('.num').textContent = r.item && !r.item.missing ? ++n : '';
+    }
+    function moveRow(row, dir) {
+      if (dir < 0 && row.previousElementSibling) rowsEl.insertBefore(row, row.previousElementSibling);
+      else if (dir > 0 && row.nextElementSibling) rowsEl.insertBefore(row.nextElementSibling, row);
+      else return;
+      onRowsChanged();
+    }
+    function startRowDrag(e, row, handle) {
+      if (e.button != null && e.button !== 0) return;
+      e.preventDefault();
+      row.classList.add('dragging');
+      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+      const move = ev => {
+        const y = ev.clientY;
+        const others = [...rowsEl.children].filter(r => r !== row);
+        let before = null;
+        for (const r of others) { const b = r.getBoundingClientRect(); if (y < b.top + b.height / 2) { before = r; break; } }
+        if (before) rowsEl.insertBefore(row, before); else rowsEl.appendChild(row);
+        renumber();
+      };
+      const up = ev => {
+        try { handle.releasePointerCapture(ev.pointerId); } catch (err) {}
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', up);
+        handle.removeEventListener('pointercancel', up);
+        row.classList.remove('dragging');
+        onRowsChanged();
+      };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up);
+      handle.addEventListener('pointercancel', up);
+    }
+
+    // "4 songs · 14 min": runtime counts set clips exactly and whole songs by their length when known
+    function updateSummary() {
+      const out = document.getElementById('plCount');
+      if (!out) return;
+      const songs = [...rowsEl.children].filter(r => r.item && r.item.id && !r.item.missing);
+      if (!songs.length) { out.textContent = ''; return; }
+      let secs = 0, known = true;
+      for (const r of songs) {
+        const it = r.item;
+        if (it.end != null) secs += Math.max(0, it.end - (it.start || 0));
+        else if (it.duration) secs += Math.max(0, it.duration - (it.start || 0));
+        else known = false;
+      }
+      const label = songs.length + (songs.length === 1 ? ' song' : ' songs');
+      out.textContent = known && secs > 0 ? `${label} · ${runtime(secs)}` : label;
+    }
+    function runtime(s) {
+      const m = Math.round(s / 60);
+      if (m < 1) return 'under a min';
+      if (m < 60) return m + ' min';
+      return Math.floor(m / 60) + ' hr ' + (m % 60) + ' min';
     }
 
     // A code row shows its song once the Worker says which song the code is
@@ -1196,6 +1386,7 @@
         if (row.item !== item) return;
         if (rec) {
           item.id = rec.id;
+          row.querySelector('.info').textContent = '';
           showRowSong(row, item);
         } else {
           failRow(row, item, `No song has the code ${item.code} yet`);
@@ -1203,6 +1394,7 @@
         onRowsChanged();
       }, () => {
         if (row.item !== item) return;
+        item.lookupError = true;
         failRow(row, item, "Couldn't look up this code right now");
         onRowsChanged();
       });
@@ -1220,14 +1412,51 @@
       });
     }
 
-    // Numbers, the owner's Save button, and the address bar, which is always the share link
+    // Numbers, the mode, the owner's Save button, and the address bar, which is always the share link
     function onRowsChanged() {
       let n = 0;
       for (const row of rowsEl.children) row.querySelector('.num').textContent = row.item && !row.item.missing ? ++n : '';
-      history.replaceState(null, '', currentListPath());
+      refreshLayout();
+      history.replaceState(null, '', currentPath());
       showOwnerBar();
       keepDraft();
+      updateSummary();
+      scheduleCue();
     }
+
+    // The list's songs: rows holding a song or a code (not blank, not a problem, not a playlist link being opened)
+    const songRows = () => [...rowsEl.children].filter(r => r.item && !r.item.list);
+    // One song (or none) on a list that isn't a saved playlist plays, copies and shares as a song
+    function songMode() {
+      const items = currentItems();
+      return !listLink && items.length <= 1 && !(items[0] && items[0].list);
+    }
+
+    // The address bar: the song's own link for one song, the playlist's for more
+    function currentPath() {
+      if (!songMode()) return currentListPath();
+      const it = songRows()[0] && songRows()[0].item;
+      return it && (it.id || it.code) ? songPath(it) : '/';
+    }
+
+    // One song or a playlist: the Play button, the row numbers and the empty row's prompt follow
+    function updateMode() {
+      const single = songMode();
+      document.body.classList.toggle('song-mode', single);
+      document.getElementById('playBtn').textContent = single ? 'Play' : 'Play playlist';
+      document.getElementById('rowsHead').hidden = single;
+      const any = currentItems().length > 0;
+      for (const r of rowsEl.children) {
+        if (r.classList.contains('empty')) songInput(r).placeholder = any ? 'Add another song' : 'Song link or code';
+      }
+      if (/^Player ready – /.test(document.getElementById('status').textContent)) setStatus(readyText());
+    }
+    function refreshLayout() {
+      rowsEl.classList.toggle('single', rowsEl.children.length === 1);
+      updateMode();
+    }
+    const readyText = () => !currentItems().length ? 'Player ready – paste a song link'
+      : songMode() ? 'Player ready – press Play' : 'Player ready – press Play playlist';
 
     // A saved playlist keeps its short link until its songs change
     function currentListPath() {
@@ -1248,8 +1477,7 @@
       pieces.forEach((p, i) => {
         if (i === 0) {
           row.fromList = true;
-          row.querySelector('input').value = p;
-          refreshRow(row);
+          setRowText(row, p);
         } else {
           last = addRow(p, last);
           last.fromList = true;
@@ -1265,8 +1493,8 @@
     // Go to the empty row below, adding one if needed
     function nextEmptyRow(row) {
       let next = row.nextElementSibling;
-      if (!next || next.querySelector('input').value.trim()) next = addRow('', row);
-      next.querySelector('input').focus();
+      if (!next || songInput(next).value.trim()) next = addRow('', row);
+      songInput(next).focus();
       return next;
     }
 
@@ -1296,23 +1524,11 @@
       onRowsChanged();
     }
 
-    // A full Spotify link in a row becomes just its track ID, times kept:
-    // open.spotify.com/track/3bgn…?si=… -> 3bgnrHHwyYRtz3ykzAVImy. The song's name shows under it.
-    function tidyRow(row) {
-      if (!row.item || !row.item.id || row.item.code || row.item.list) return;
-      const input = row.querySelector('input'), short = itemToken(row.item);
-      if (input.value.trim() !== short) input.value = short;
-    }
-
     // Puts links into this row (when it's free) and new rows after it
     function fillRows(row, pieces, useRow) {
       let last = row;
-      if (useRow && pieces.length) {
-        row.querySelector('input').value = pieces.shift();
-        refreshRow(row);
-        tidyRow(row);
-      }
-      for (const p of pieces) { last = addRow(p, last); tidyRow(last); }
+      if (useRow && pieces.length) setRowText(row, pieces.shift());
+      for (const p of pieces) last = addRow(p, last);
       nextEmptyRow(last);
       onRowsChanged();
     }
@@ -1326,7 +1542,9 @@
         e.preventDefault();
         const to = row.previousElementSibling || row.nextElementSibling;
         removeRow(row);
-        const input = to.querySelector('input');
+        to.editing = true;
+        updateRowLook(to);
+        const input = songInput(to);
         input.focus();
         input.setSelectionRange(input.value.length, input.value.length);
       }
@@ -1334,6 +1552,7 @@
 
     function removeRow(row) {
       row.remove();
+      if (row === currentRow) setCurrentRow(null);
       if (!rowsEl.children.length) addRow('');
       onRowsChanged();
     }
@@ -1386,9 +1605,83 @@
       playEntry(from);
     }
 
+    // ---- Play, copy and share: one song as a song, two or more as a playlist -----------------
+    function playAll() {
+      if (!songMode()) return playPlaylist(0);
+      playSong();
+    }
+
     function playFromRow(row) {
+      if (songMode()) return playSong();
       const i = [...rowsEl.children].filter(r => r.item && r.item.id).indexOf(row);
       if (i >= 0) playPlaylist(i);
+    }
+
+    // Codes still being looked up finish first; says what's wrong when there's no song to play
+    async function readySong() {
+      const row = songRows()[0];
+      if (!row) {
+        setStatus('Paste a song link or Spotiky code first');
+        const empty = [...rowsEl.children].find(r => r.classList.contains('empty'));
+        if (empty) songInput(empty).focus();
+        return null;
+      }
+      const it = row.item;
+      if (it.code && !it.id && !it.missing) {
+        setStatus(`Looking up ${it.code}…`);
+        await waitForRowLookups();
+      }
+      if (row.item !== it || !row.isConnected) return null;   // the list changed meanwhile
+      if (!it.id) {
+        setStatus(it.lookupError ? "Couldn't look up that code right now. Try again in a moment." : `No song has the code ${it.code} yet.`);
+        return null;
+      }
+      return row;
+    }
+
+    async function playSong() {
+      const row = await readySong();
+      if (!row) return;
+      const it = row.item;
+      stopPlaylist();
+      setCurrentRow(row);
+      markPlaying(row);
+      play(it.id, it.start, it.end, it.code || null);
+    }
+
+    function copyCurrentLink() {
+      if (!songMode()) return copyPlaylistLink();
+      const row = songRows()[0];
+      if (!row) return setStatus('Paste a song link or Spotiky code first');
+      const it = row.item;
+      if (it.code) return copyLink(`${SITE_BASE}/${it.code}${codeSuffix(it.start, it.end)}`);
+      copyLink(buildShareUrl(it.id, it.start, it.end));
+    }
+
+    async function shareCurrent() {
+      if (!songMode()) return sharePlaylist();
+      const row = await readySong();
+      if (!row) return;
+      const it = row.item;
+      openShare({ type: 'track', id: it.id }, codeSuffix(it.start, it.end), code => `${SITE_BASE}/${code}`, it.code || '');
+    }
+
+    // With one song entered, the Spotify player shows it straight away (not playing), set to its
+    // start, so its own ▶ starts there too. Never while something plays or is about to.
+    let cueTimer = null, cuedAt = '';
+    function scheduleCue() {
+      clearTimeout(cueTimer);
+      cueTimer = setTimeout(cueSong, 400);
+    }
+    function cueSong() {
+      if (!controller || pendingAction || !songMode()) return;
+      if ((seen && seen.playing) || (clip && !clip.done)) return;
+      const row = songRows()[0], it = row && row.item;
+      if (!it || !it.id) return;
+      const key = `${it.id}@${it.start}`;
+      if (key === cuedAt) return;
+      cuedAt = key;
+      controller.loadEntity(`spotify:track:${it.id}`, false, it.start);
     }
 
     function playEntry(i) {
@@ -1398,6 +1691,7 @@
       pl.index = Math.max(0, i);
       const { row, item } = pl.entries[pl.index];
       markPlaying(row);
+      setCurrentRow(row);
       showLinerNote(row);
       document.getElementById('plControls').hidden = false;
       startClip(item.id, item.start, item.end, {
@@ -1437,15 +1731,8 @@
       showReplay('↺ Replay playlist', () => playPlaylist(0));
     }
 
-    function initPlaylistView() {
-      document.getElementById('trackView').hidden = true;
-      document.getElementById('trackHint').hidden = true;
-      document.getElementById('playlistView').hidden = false;
-      document.getElementById('playlistHint').hidden = false;
-      document.getElementById('subtitle').textContent = 'Play a list of songs and clips, one after another';
-      document.title = 'Spotiky – Playlist';
-
-      const list = decodeSafe(location.pathname).replace(/^\/playlist\/?/i, '').replace(/\/+$/, '');
+    function initPlaylistView(path = location.pathname) {
+      const list = decodeSafe(path).replace(/^\/playlist\/?/i, '').replace(/\/+$/, '');
       const shareNow = location.hash === '#share';   // sent here by Share as a code on the song page
       const playNow = location.hash === '#play';     // sent here by Play in your collection
       if (/^[a-zA-Z0-9]{22}$/.test(list)) {
@@ -1497,7 +1784,7 @@
         }
       }
       onRowsChanged();
-      setStatus(controller ? 'Player ready – press Play playlist' : 'Waiting for player…');
+      setStatus(controller ? readyText() : 'Waiting for player…');
       if (shareNow) sharePlaylist();
       if (playNow) playPlaylist(0);
     }
@@ -1599,14 +1886,6 @@
     }
     const postWorker = (path, body) => callWorker(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const getWorker = path => callWorker(path);
-
-    async function shareTrack() {
-      const want = readTrackBox();
-      if (trackBoxProblem(want, true)) return;   // a Spotiky playlist link opens its page, ready to share
-      const id = want.code ? await resolveTrackCode(want.code) : want.id;
-      if (!id) return;
-      openShare({ type: 'track', id }, codeSuffix(want.start, want.end), code => `${SITE_BASE}/${code}`, want.code || '');
-    }
 
     async function sharePlaylist() {
       await waitForRowLookups();
@@ -1728,6 +2007,7 @@
         else if (share.mine && listLink && listLink.id === share.id) nameRow.append(nameBtn('✎ Rename', renameOwnedPlaylist));
         if (nameRow.children.length) parts.push(nameRow);
       }
+      if (!share.playlist && typeof discordRow === 'function') parts.push(discordRow());
       document.getElementById('sharePanel').replaceChildren(...parts, cards, h('p', 'share-note', note));
     }
 
@@ -1758,7 +2038,7 @@
         const dc = h('button', 'copy-discord', 'Copy for Discord');
         dc.type = 'button';
         dc.disabled = !!c.taken;
-        dc.title = 'A Discord link that shows the code itself';
+        dc.title = share.playlist ? "A Discord link that shows the code itself" : "Copies the clip as an audio file, which Discord plays in the message";
         dc.setAttribute('aria-label', `Copy ${linkCode(script)} link for Discord`);
         dc.addEventListener('click', () => copyCode(script, true));
         card.append(dc);
@@ -1930,13 +2210,20 @@
       if (!share || share.busy) return;
       const linkPromise = isSaved(script) ? Promise.resolve(shareLink(script))
         : share.playlist ? savePlaylistShare(script) : claimShare(script);
-      writeLink(linkPromise, forDiscord).then(copied => linkPromise.then(link => {
+      // For Discord, a song copies as its audio file: Discord makes a player out of an mp3 link by
+      // itself, so it goes out as bare text with no masked link.
+      // A playlist has no single file, so it keeps the link.
+      const audio = forDiscord && typeof clipUrl === "function" && share.target && share.target.type === "track";
+      const target = audio ? linkPromise.then(() => clipUrl(share.target.id, share.suffix)).catch(() => linkPromise) : linkPromise;
+      writeLink(target, forDiscord && !audio, audio).then(copied => target.then(link => {
         if (copied) {
-          const done = forDiscord ? 'Copied for Discord. Paste it in a message.' : 'Link copied!';
+          const done = forDiscord
+            ? (audio ? "Audio link copied. Paste it in a message and Discord plays it." : "Copied for Discord. Paste it in a message.")
+            : "Link copied!";
           setCardNote(script, done, true);
           setStatus(done);
         } else {   // copying was refused: show the link to copy by hand
-          setCardNote(script, forDiscord ? discordLink(link) : asciiLink(link), true);
+          setCardNote(script, forDiscord && !audio ? discordLink(link) : asciiLink(link), true);
         }
       }, () => {}));
     }
@@ -2009,8 +2296,6 @@
       return shareLink(script);
     }
 
-    // A different song in the box means the open share card is out of date
-    document.getElementById('link').addEventListener('input', () => { if (share) closeShare(); });
 
     // ---- Accounts: email + a 6-digit code ---------------------------------------------------
     // Signing in makes the playlists you share yours to edit, with links that stay the same.
@@ -2067,8 +2352,8 @@
     }
 
     function initAccountView() {
-      document.getElementById('trackView').hidden = true;
-      document.getElementById('trackHint').hidden = true;
+      document.getElementById('playlistView').hidden = true;
+      document.getElementById('editorHint').hidden = true;
       document.getElementById('subtitle').textContent = 'Your playlists, the song codes you named, and your clips';
       document.title = 'Spotiky – Your collection';
       document.body.classList.add('wide');
@@ -2234,13 +2519,8 @@
         c.addListener('playback_update', (e) => onPlaybackUpdate(e.data || {}));
 
         // Only replace the first "Waiting for player…" message, never news like an unknown code
-        if (document.getElementById('status').textContent === 'Waiting for player…') {
-          if (view === 'playlist') {
-            setStatus(currentItems().length ? 'Player ready – press Play playlist' : 'Player ready – paste some song links');
-          } else {
-            setStatus('Player ready – enter a track');
-          }
-        }
+        if (document.getElementById('status').textContent === 'Waiting for player…') setStatus(readyText());
+        scheduleCue();
         if (pendingAction) {
           const action = pendingAction;
           pendingAction = null;
@@ -2250,19 +2530,22 @@
     }
 
     if (session) document.getElementById('accountBtn').textContent = 'Your account';
-    if (view === 'playlist') {
-      initPlaylistView();
-    } else if (view === 'account') {
-      initAccountView();
-    } else {
-      readUrlAndPlay();
-      window.addEventListener('hashchange', readUrlAndPlay);
-      window.addEventListener('popstate', readUrlAndPlay);
+    // Every address but /account opens the list: a playlist's songs, one song's link (which starts
+    // playing), or a blank list
+    function initEditor() {
+      if (/^\/playlist(\/|$)/i.test(location.pathname)) return initPlaylistView();
+      const song = songFromUrl();
+      if (song) return openSong(song);
+      initPlaylistView('/');
     }
+
+    if (view === 'account') initAccountView();
+    else initEditor();
 
     // Connect to Spotify's player whether its script finished before this one or finishes later
     if (window.spotifyIframeApi) startPlayer(window.spotifyIframeApi);
     else window.onSpotifyIframeApiReady = startPlayer;
   </script>
+<script src="/discord.js"></script>
 </body>
 </html>

@@ -111,7 +111,7 @@ const short = s => String(s).split(ID).join('ID').split(ID1).join('ID1').split(I
     check(pause && Math.abs(pause.pos - 86000) < 300, `stops at 1:26 (off by ${pause ? pause.pos - 86000 : '?'} ms)`);
     const st = await status(page);
     check(st === 'Clip ended (1:23–1:26)' && await page.isVisible('#replayBtn') && (await page.textContent('#replayBtn')) === '↺ Replay clip', `then "${st}" with a ↺ Replay clip button`);
-    check(await page.inputValue('#endTime') === '86' && await page.isVisible('[aria-label="Set start to now"]') && await page.isVisible('[aria-label="Set end to now"]'), 'End box filled from the link; the Now buttons appear in the time boxes once playing');
+    check(await page.inputValue('#rows .row:first-child .t-end') === '1:26' && await page.isVisible('[aria-label="Set start to now"]') && await page.isVisible('[aria-label="Set end to now"]'), 'End box filled from the link (1:26); the Now buttons appear under the song once playing');
     await page.click('#replayBtn');
     await wait(4600);
     c = await calls(page);
@@ -133,10 +133,10 @@ const short = s => String(s).split(ID).join('ID').split(ID1).join('ID1').split(I
     const page = await open(`/track/${ID}$83`);
     await wait(3000);
     await page.click('[aria-label="Set start to now"]');
-    const s = await page.inputValue('#time');
+    const s = await page.inputValue('#rows .row:first-child .t-start');
     await wait(2000);
     await page.click('[aria-label="Set end to now"]');
-    const e = await page.inputValue('#endTime');
+    const e = await page.inputValue('#rows .row:first-child .t-end');
     const sec = v => v.split(':').reduce((a, b) => a * 60 + +b, 0);
     check(/^1:2[4-6]$/.test(s) && sec(e) - sec(s) >= 1 && sec(e) - sec(s) <= 3, `Start's Now -> ${s}, End's Now 2 s later -> ${e}`);
     await page.close();
@@ -176,10 +176,10 @@ const short = s => String(s).split(ID).join('ID').split(ID1).join('ID1').split(I
   for (const [t, end, wantLink] of [['$83', '', '$83'], ['$1.23', '', '$83'], ['1:23', '1:45', '$83-105'], ['1:23', '$1.45', '$83-105'], ['1:23', '1:00', '$83']]) {
     const page = await open('/');
     await page.waitForFunction(() => document.getElementById('status').textContent.includes('ready'));
-    await page.fill('#link', `https://open.spotify.com/track/${ID}?si=${SI}`);
-    await page.fill('#time', t);
-    await page.fill('#endTime', end);
-    await page.click('text=Play from timestamp');
+    await page.fill('#rows input.song', `https://open.spotify.com/track/${ID}?si=${SI}`);
+    await page.fill('#rows .t-start', t);
+    await page.fill('#rows .t-end', end);
+    await page.click('#playBtn');
     await page.click('text="Copy link"');
     await wait(150);
     const at = (await calls(page)).find(x => x.load).at, link = await clipboard(page);
@@ -192,7 +192,7 @@ const short = s => String(s).split(ID).join('ID').split(ID1).join('ID1').split(I
   console.log('\n### Playlist playback');
   {
     const page = await open(`/playlist/${ID1}$83-85,${ID2}$10-12,${ID3}`, { __DURS: { [ID3]: 4000 } });
-    const vals = await page.$$eval('#rows input', els => els.map(e => e.value));
+    const vals = await page.$$eval('#rows input.song', els => els.map(e => e.value));
     check(vals.length === 4 && vals[3] === '' && await pathNow(page) === `/playlist/${ID1}$83-85,${ID2}$10-12,${ID3}`,
       `shared link opens as ${vals.length - 1} songs + an empty row, address bar unchanged`);
     await page.waitForFunction(() => document.getElementById('status').textContent.includes('ready'));
@@ -236,7 +236,7 @@ const short = s => String(s).split(ID).join('ID').split(ID1).join('ID1').split(I
     await page.close();
   }
   {
-    const page = await open(`/playlist/${ID5}$40-45`, { __PREVIEW: { [ID5]: true } });
+    const page = await open(`/playlist/${ID5}$40-45,${ID4}`, { __PREVIEW: { [ID5]: true } });
     await page.click('text=Play playlist');
     await wait(2500);
     const c = await calls(page);
@@ -256,21 +256,26 @@ const short = s => String(s).split(ID).join('ID').split(ID1).join('ID1').split(I
   {
     const page = await open('/playlist');
     const paste = async (text) => { await page.evaluate(t => navigator.clipboard.writeText(t), text); await page.keyboard.press('Control+V'); await wait(150); };
-    const rows = () => page.$$eval('#rows input', els => els.map(e => e.value));
-    const focusedRow = () => page.evaluate(() => [...document.querySelectorAll('#rows input')].indexOf(document.activeElement));
-    await page.click('#rows input');
+    const rows = () => page.$$eval('#rows input.song', els => els.map(e => e.value));
+    const focusedRow = () => page.evaluate(() => [...document.querySelectorAll('#rows input.song')].indexOf(document.activeElement));
+    await page.click('#rows input.song');
     await paste(`https://open.spotify.com/track/${ID1}?si=${SI}, ${ID2}$1:23-1:45\n/track/${ID3}.83`);
     let r = await rows();
     check(r.length === 4 && r[3] === '' && await focusedRow() === 3, `pasting 3 links at once makes 3 rows + an empty one, cursor in the empty row`);
     check(await pathNow(page) === `/playlist/${ID1},${ID2}$83-105,${ID3}$83`, `address bar: ${short(await pathNow(page))}`);
     await wait(400);
-    const infos = await page.$$eval('#rows .info', els => els.map(e => e.textContent));
+    const infos = await page.$$eval('#rows .row', rs => rs.map(r => r.meta ? `${r.meta.name} · ${rangeLabel(r.item)}` : r.querySelector('.info').textContent));
     check(infos[0] === 'Song AAA · whole song' && infos[1] === 'Song BBB · 1:23–1:45' && infos[2] === 'Song CCC · from 1:23',
       `rows show name + clip: "${infos.slice(0, 3).join('" | "')}"`);
+    const look = await page.$$eval('#rows .row', rs => rs.slice(0, 3).map(r => [r.querySelector('.chip').hidden, r.querySelector('input.song').hidden,
+      r.querySelector('.chip .title').textContent, r.querySelector('.t-start').value, r.querySelector('.t-end').value]));
+    check(look.every(l => !l[0] && l[1]) && look[1].slice(2).join('|') === 'Song BBB|1:23|1:45' && look[2].slice(2).join('|') === 'Song CCC|1:23|',
+      `each song shows as its title, with its times in the boxes: ${look.map(l => l.slice(2).join(' ')).join(' | ')}`);
     await paste(`https://open.spotiky.com/track/${ID4}$1:00`);
     r = await rows();
     check(r.length === 5 && await focusedRow() === 4 && (await pathNow(page)).endsWith(`,${ID4}$60`), 'pasting one link opens a new empty row and moves the cursor there');
-    await page.focus('#rows .row:nth-child(2) input');
+    await page.click('#rows .row:nth-child(2) .chip');
+    check(await focusedRow() === 1 && await page.inputValue('#rows .row:nth-child(2) input.song') === ID2, "tapping a song's title opens its box for editing");
     await page.keyboard.press('Enter');
     r = await rows();
     check(r.length === 6 && r[2] === '' && await focusedRow() === 2, 'Enter adds a row right below');
@@ -280,31 +285,31 @@ const short = s => String(s).split(ID).join('ID').split(ID1).join('ID1').split(I
     await page.click('#rows .row:nth-child(1) .remove');
     const nums = await page.$$eval('#rows .num', els => els.map(e => e.textContent));
     check(await pathNow(page) === `/playlist/${ID2}$83-105,${ID3}$83,${ID4}$60` && nums.join(',') === '1,2,3,', `✕ removes a song and renumbers (${nums.filter(Boolean).join(', ')})`);
-    await page.click('text=Copy playlist link');
+    await page.click('#copyBtn');
     await wait(150);
-    check(await clipboard(page) === `https://spotiky.com/playlist/${ID2}$83-105,${ID3}$83,${ID4}$60`, `Copy playlist link -> ${short(await clipboard(page))}`);
-    await page.click('#rows .row:last-child input');
+    check(await clipboard(page) === `https://spotiky.com/playlist/${ID2}$83-105,${ID3}$83,${ID4}$60`, `Copy link copies the playlist -> ${short(await clipboard(page))}`);
+    await page.click('#rows .row:last-child input.song');
     await page.keyboard.type(`https://open.spotify.com/playlist/${SPL}?si=x`);
     let bad = await page.$eval('#rows .row:last-child .info', e => [e.className, e.textContent]);
     check(bad[0].includes('bad') && bad[1].startsWith("That's a Spotify playlist link"), 'a Spotify playlist link in a row gets flagged');
-    await page.fill('#rows .row:last-child input', 'https://open.spotify.com/album/1A2GTWGtFfWp7KSQTwWOyo');
+    await page.fill('#rows .row:last-child input.song', 'https://open.spotify.com/album/1A2GTWGtFfWp7KSQTwWOyo');
     bad = await page.$eval('#rows .row:last-child .info', e => e.textContent);
     check(bad === 'Only song links work here', 'an album link gets flagged');
     await page.close();
   }
   {
     const page = await open('/playlist');
-    await page.click('#rows input');
+    await page.click('#rows input.song');
     await page.evaluate(t => navigator.clipboard.writeText(t), ID1);
     await page.keyboard.press('Control+V');
     await wait(150);
     const p = await pathNow(page);
-    const page2 = await open(p);
-    const r = await page2.$$eval('#rows input', els => els.map(e => e.value));
-    check(p === `/playlist/${ID1}$0` && r[0] === `${ID1}$0` && await page2.isHidden('#spotifyPlaylistNotice'),
-      `a one-song playlist gets ${short(p)}, so it isn't mistaken for a Spotify playlist`);
+    const page2 = await open(`/playlist/${ID1}$0`);
+    const r = await page2.$$eval('#rows input.song', els => els.map(e => e.value));
+    check(p === `/track/${ID1}` && await page.textContent('#playBtn') === 'Play' && r[0] === ID1 && await page2.isHidden('#spotifyPlaylistNotice'),
+      `one song is a song: its address is ${short(p)}; an older one-song playlist link (/playlist/ID1$0) still opens as that song`);
     const page4 = await open('/playlist');
-    await page4.click('#rows input');
+    await page4.click('#rows input.song');
     await page4.evaluate(t => navigator.clipboard.writeText(t), `https://spotiky.com/playlist/${ID3}$5-9,${ID4}`);
     await page4.keyboard.press('Control+V');
     await wait(150);

@@ -278,15 +278,17 @@ const CODE = csug.zh.code;
 
     const fresh = await open(ctx, '/playlist');
     await wait(400);
-    await fresh.fill('#rows .row:last-child input', ID1);
-    await wait(200);
-    await fresh.goto(base + '/');
+    await fresh.click('#rows .row:last-child input.song');
+    await fresh.evaluate(t => navigator.clipboard.writeText(t), `${ID1} ${ID2}`);
+    await fresh.keyboard.press('Control+V');
+    await wait(300);
+    await fresh.goto(base + '/account');
     await fresh.goto(base + '/playlist');
     await fresh.waitForSelector('#draftBar:not([hidden])', { timeout: 6000 }).catch(() => {});
-    check(/Pick up where you left off\? 1 song from/.test(await text(fresh, '#draftBar')), 'the blank playlist maker offers back what you were making');
+    check(/Pick up where you left off\? 2 songs from/.test(await text(fresh, '#draftBar')), 'the blank playlist maker offers back the playlist you were making');
     await fresh.click('#draftBar button >> text=Restore');
     await wait(200);
-    check((await fresh.inputValue('#rows .row:nth-child(1) input')) === ID1, '…and restores it');
+    check((await fresh.inputValue('#rows .row:nth-child(1) input.song')) === ID1, '…and restores it');
     await fresh.close(); await ctx.close();
   }
 
