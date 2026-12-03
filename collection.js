@@ -185,6 +185,112 @@
   .picker .under { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 0.75rem; color: #8a8a8a; align-items: center; }
   .picker .under button { width: auto; margin: 0; padding: 6px 12px; font-size: 0.8rem; background: #282828; }
 
+  /* Profiles. The picture is a record: grooves, and a label in the sleeve inks with an initial on it */
+  .pf-disc { --size: 64px; position: relative; width: var(--size); height: var(--size); flex: none; border-radius: 50%; display: grid; place-items: center;
+             background: repeating-radial-gradient(circle at 50% 50%, #141414 0 1.2px, #202020 1.2px 2.6px); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.07), 0 2px 10px rgba(0,0,0,0.35); }
+  .pf-disc .lbl { width: 54%; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; background: var(--label); color: var(--on);
+                  font-size: calc(var(--size) * 0.23); font-weight: 800; line-height: 1; box-shadow: 0 0 0 calc(var(--size) * 0.02) rgba(0,0,0,0.2); }
+  .pf-disc.blank .lbl { background: #2c2c2c; color: #8a8a8a; }
+
+  /* Your profile, on top of /account */
+  .pf-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 16px; align-items: center; margin: 0 0 22px; padding: 16px; border-radius: 14px; background: #181818; }
+  .pf-card h2 { margin: 0; font-size: 1.1rem; line-height: 1.3; overflow-wrap: anywhere; }
+  .pf-card p { margin: 4px 0 0; font-size: 0.85rem; color: #9a9a9a; }
+  .pf-at { color: #b3b3b3; font-size: 0.9rem; overflow-wrap: anywhere; }
+  .pf-state { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 99px; font-size: 0.72rem; font-weight: 600; vertical-align: 2px; }
+  .pf-state.on { background: #15291c; color: #8ee0a8; }
+  .pf-state.off { background: #262626; color: #b3b3b3; }
+  .pf-acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pf-acts code { flex: 1 1 200px; padding: 8px 10px; font-size: 0.85rem; overflow-wrap: anywhere; }
+  .on-pf { color: #8ee0a8; }
+
+  /* The profile editor: a panel in the page, where the card (or your profile's header) was */
+  .pf-edit { margin: 0 0 26px; padding: 18px 20px 16px; border-radius: 14px; background: #181818; scroll-margin-top: 12px; }
+  .pf-edit > h2 { margin: 0; font-size: 1.25rem; color: #fff; }
+  .pf-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 32px; }
+  .pf-col h3 { margin: 18px 0 2px; font-size: 0.95rem; color: #fff; }
+  @media (max-width: 720px) { .pf-cols { grid-template-columns: 1fr; } }
+  .pf-edit label.fl { display: flex; justify-content: space-between; gap: 10px; margin: 14px 0 6px; font-size: 0.85rem; color: #fff; font-weight: 600; }
+  .pf-edit label.fl span { color: #8a8a8a; font-weight: 400; font-variant-numeric: tabular-nums; }
+  .pf-edit input.tx, .pf-edit textarea { margin: 0; }
+  .pf-edit textarea { width: 100%; min-height: 64px; resize: vertical; padding: 10px 14px; border: none; border-radius: 8px; background: #282828; color: #fff; font: inherit; font-size: 16px; line-height: 1.4; }
+  .pf-edit textarea:focus { outline: 2px solid #1DB954; }
+  .pf-handle { display: flex; align-items: center; border-radius: 8px; background: #282828; }
+  .pf-handle:focus-within { outline: 2px solid #1DB954; }
+  .pf-handle span { padding-left: 14px; color: #8a8a8a; white-space: nowrap; font-size: 16px; }
+  .pf-handle input { margin: 0; padding-left: 1px; background: transparent; }
+  .pf-handle input:focus { outline: none; }
+  .pf-note { min-height: 1.2em; margin: 6px 2px 0; font-size: 0.78rem; color: #8a8a8a; }
+  .pf-note.ok { color: #1DB954; }
+  .pf-note.bad { color: #f15e6c; }
+  .pf-note.pf-err:empty { display: none; }
+  .pf-switch { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 14px; align-items: center; margin: 4px 0 0; padding: 12px 0; border-top: 1px solid #262626; cursor: pointer; }
+  .pf-col h3 + .pf-switch { border-top: none; }
+  div.pf-switch { cursor: default; }
+  .pf-switch strong { color: #fff; font-size: 0.92rem; font-weight: 600; }
+  .pf-switch small { grid-column: 1; color: #8a8a8a; font-size: 0.78rem; line-height: 1.35; }
+  .pf-switch input, .pf-switch > button { grid-column: 2; grid-row: 1 / span 2; }
+  .pf-sp-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: -2px 0 10px; }
+  .pf-sp-acts .act { padding: 5px 10px; font-size: 0.8rem; }
+  input.toggle { appearance: none; -webkit-appearance: none; position: relative; width: 42px; height: 24px; margin: 0; padding: 0; border-radius: 99px; background: #3a3a3a; cursor: pointer; transition: background 0.15s; }
+  input.toggle::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+  input.toggle:checked { background: #1DB954; }
+  input.toggle:checked::after { transform: translateX(18px); }
+  input.toggle:focus-visible { outline: 2px solid #1DB954; outline-offset: 2px; }
+  .pf-edit .pf-lists { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 2px 8px; max-height: 330px; }
+  .pf-lists-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin: 16px 0 6px; }
+  .pf-lists-head h3 { margin: 0; }
+  .pf-lists-head .count { color: #8a8a8a; font-weight: 400; }
+  .pf-lists-head .row2 { display: flex; gap: 6px; }
+  .pf-lists-head button { width: auto; margin: 0; padding: 4px 10px; background: #282828; font-size: 0.78rem; font-weight: 500; border-radius: 99px; }
+  .pf-lists { list-style: none; margin: 0; padding: 4px; max-height: 260px; overflow-y: auto; border-radius: 10px; background: #121212; }
+  .pf-lists label { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; align-items: center; margin: 0; padding: 6px 8px; border-radius: 8px;
+                    color: #ddd; font-size: 0.9rem; cursor: pointer; }
+  .pf-lists label:hover { background: #1c1c1c; }
+  .pf-lists .sleeve { width: 34px; }
+  .pf-lists .sleeve .sid, .pf-lists .sleeve .pin, .pf-lists .sleeve .draft { display: none; }
+  .pf-lists small { display: block; color: #8a8a8a; font-size: 0.75rem; }
+  .pf-lists input[type=checkbox] { width: 18px; height: 18px; margin: 0; padding: 0; accent-color: #1DB954; }
+  .pf-lists-note { margin: 8px 2px 0; font-size: 0.78rem; color: #8a8a8a; }
+
+  /* spotiky.com/@name */
+  .pf-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px 24px; align-items: center; margin: 8px 0 30px; }
+  .pf-head .pf-disc { --size: 120px; }
+  .pf-head h2 { margin: 0; font-size: 2.1rem; font-weight: 800; line-height: 1.1; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+  .pf-head .pf-at { margin-top: 4px; font-size: 0.95rem; }
+  .pf-bio { margin: 10px 0 0; max-width: 60ch; color: #ddd; font-size: 0.95rem; overflow-wrap: anywhere; }
+  .pf-meta { margin: 8px 0 0; color: #8a8a8a; font-size: 0.85rem; }
+  .pf-head .pf-acts { grid-column: auto; margin-top: 14px; }
+  .pf-sp { margin-top: 4px; font-size: 0.9rem; color: #9a9a9a; }
+  .pf-sp a { color: #ddd; font-weight: 600; text-decoration: none; }
+  .pf-sp a:hover { color: #fff; text-decoration: underline; }
+  .pf-now { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 12px; align-items: center; max-width: 520px; margin: 14px 0 0; padding: 10px 12px; border-radius: 12px; background: #1c1c1c; }
+  .pf-now .cv { width: 52px; height: 52px; border-radius: 6px; background: #282828; overflow: hidden; }
+  .pf-now img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .pf-now .wd { min-width: 0; }
+  .pf-now .hd { display: flex; align-items: center; gap: 6px; font-size: 0.75rem; color: #8a8a8a; }
+  .pf-now.live .hd { color: #8ee0a8; }
+  .pf-now.live .hd::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #1DB954; animation: pf-live 1.6s ease-in-out infinite; }
+  @keyframes pf-live { 50% { opacity: 0.35; } }
+  .pf-now .tt { display: block; color: #fff; font-weight: 600; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pf-now .tt:hover { text-decoration: underline; }
+  .pf-now .by { color: #b3b3b3; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 560px) { .pf-now { grid-template-columns: 48px minmax(0, 1fr); } .pf-now .cv { width: 48px; height: 48px; } .pf-now > .act { grid-column: 1 / -1; justify-self: start; } }
+  @media (prefers-reduced-motion: reduce) { .pf-now.live .hd::before { animation: none; } }
+  .pf-banner { margin: 0 0 18px; padding: 10px 14px; border: 1px solid #6b5a24; border-radius: 10px; background: #2a2414; color: #f1e3b4; font-size: 0.9rem; }
+  .pf-banner a { color: #f2c14e; font-weight: 600; }
+  .pf-section { margin: 0 0 30px; }
+  .pf-section > h2 { margin: 0 0 12px; font-size: 1.05rem; }
+  a.tile { text-decoration: none; }
+  .pf-end { margin: 8px 0 0; font-size: 0.9rem; color: #8a8a8a; }
+  .pf-end a { color: #1DB954; font-weight: 600; text-decoration: none; }
+  @media (max-width: 560px) {
+    .pf-head { grid-template-columns: 1fr; gap: 14px; }
+    .pf-head .pf-disc { --size: 96px; }
+    .pf-head h2 { font-size: 1.7rem; }
+    .pf-card { grid-template-columns: auto minmax(0, 1fr); }
+  }
+
   /* Menus and the toast */
   .menu { position: absolute; z-index: 50; background: #242424; border-radius: 10px; padding: 6px; min-width: 220px; max-height: 300px; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
   .menu button, .menu a { display: block; width: 100%; margin: 0; padding: 9px 10px; background: none; color: #fff; text-align: left; font-size: 0.9rem; font-weight: 400; border-radius: 6px; text-decoration: none; }
@@ -278,6 +384,7 @@
   }
 
   // A layer over the page; Escape or the backdrop closes it, and focus goes back where it was
+  let closeSheet = null;   // closes the open layer, if there is one
   function overlay(label) {
     const before = document.activeElement;
     const back = el('div', 'col-back');
@@ -286,8 +393,10 @@
     const close = () => {
       back.remove();
       document.removeEventListener('keydown', onKey);
+      if (closeSheet === close) closeSheet = null;
       if (before && before.focus && document.contains(before)) before.focus();
     };
+    closeSheet = close;
     const onKey = e => { if (e.key === 'Escape' && document.body.lastElementChild === back) close(); };
     back.addEventListener('mousedown', e => { if (e.target === back) close(); });
     document.addEventListener('keydown', onKey);
@@ -321,6 +430,8 @@
   // ---- Loading ------------------------------------------------------------------------------
   let lib = null;      // { playlists, crates, maxPinned, renamesPerDay }
   let myCodes = null;  // [{ code, script, track, at, chars }]
+  let prof;            // your profile: null before you make one, undefined when it couldn't be loaded
+  let profRules = { handleMin: 3, handleMax: 20, nameMax: 30, bioMax: 160, holdDays: 30, changesPerDay: 3 };
   const ui = { tab: 'playlists', q: '', sort: 'recent', crate: 'all', layout: savedLayout() };
 
   function savedLayout() {
@@ -334,7 +445,7 @@
     box.hidden = false;
     if (!session) return renderSignedOut();
     box.replaceChildren(nav(), el('p', 'no-match', 'Opening your collection…'));
-    const [a, b] = await Promise.all([getWorker('/playlists/mine'), getWorker('/codes/mine')]);
+    const [a, b, c] = await Promise.all([getWorker('/playlists/mine'), getWorker('/codes/mine'), getWorker('/profile/mine')]);
     if (a.status === 401 || b.status === 401) {
       signedOutLocally();
       return renderSignedOut('Your sign-in has ended. Sign in again to see your collection.');
@@ -344,7 +455,21 @@
     }
     lib = a.data;
     myCodes = b.ok ? b.data.codes : [];
+    takeMine(c.ok ? c.data : null);
     render();
+    // Back from linking Spotify: spotiky.com/account?spotify=linked#profile
+    const says = new URLSearchParams(location.search).get('spotify');
+    if (says) {
+      const u = new URL(location.href);
+      u.searchParams.delete('spotify');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+      if (SPOTIFY_SAYS[says]) toast(SPOTIFY_SAYS[says]());
+    }
+    // spotiky.com/account#profile opens the profile editor
+    if (location.hash === '#profile' && prof !== undefined) {
+      history.replaceState(null, '', location.pathname + location.search);
+      openProfileEditor();
+    }
   }
 
   function nav() {
@@ -368,7 +493,7 @@
       if (f) f.focus();
     });
     root().replaceChildren(nav(), emptyBox('Your collection',
-      message || 'Sign in to keep your playlists here: rename them, pin your favorites, sort them into crates, and see the song codes you named.', signInBtn));
+      message || 'Sign in to keep your playlists here: rename them, pin your favorites, sort them into crates, see the song codes you named, and make a profile to share them from.', signInBtn));
   }
 
   // ---- The page -------------------------------------------------------------------------------
@@ -387,7 +512,8 @@
     if (ui.tab === 'playlists') body.append(...playlistsTab());
     else if (ui.tab === 'codes') body.append(...codesTab());
     else body.append(...clipsTab(clips));
-    root().replaceChildren(nav(), tabs, body);
+    const card = profileCard();
+    root().replaceChildren(...[nav(), card, tabs, body].filter(Boolean));
   }
 
   function playlistsTab() {
@@ -487,6 +613,7 @@
     const sub = el('span', 'sub');
     sub.append(el('span', null, count(songsIn(p), 'song', 'songs')));
     if (p.crate) sub.append(el('span', null, p.crate));
+    if (p.listed) sub.append(el('span', 'on-pf', 'On profile'));
     const text = el('span');
     text.append(cap, sub);
     t.append(sleeve(p), text, el('span', 'when', shortDate(p.updated)));
@@ -573,6 +700,20 @@
       drawBehind();
       toast(p.pinned ? 'Pinned to Featured' : 'Unpinned');
     });
+    const listBtn = btn(p.listed ? 'Take off profile' : 'Show on profile', 'act', async () => {
+      listBtn.disabled = true;
+      const { ok, data } = await postWorker('/playlist/shelf', { id: p.id, listed: !p.listed });
+      listBtn.disabled = false;
+      if (!ok) { errLine.textContent = data.error || "Couldn't change your profile. Try again."; return; }
+      if (prof && data.listed !== p.listed) prof.listed += data.listed ? 1 : -1;
+      p.listed = data.listed;
+      redraw();
+      drawBehind();
+      toast(!p.listed ? 'Taken off your profile'
+        : !prof ? 'On your profile. Pick a handle to share it.'
+        : prof.public ? 'On your profile' : 'On your profile. It stays private until you make it public.',
+      !p.listed || (prof && prof.public) ? null : prof ? 'Edit profile' : 'Make profile', openProfileEditor);
+    });
     const crateBtn = btn(p.crate ? 'Move to crate' : 'Put in a crate', 'act', () => crateMenu(crateBtn, p, redraw));
     crateBtn.dataset.menu = '1';
     const delBtn = btn('Delete', 'act warn', async () => {
@@ -592,7 +733,7 @@
         toast(`Restored ${p.id}`);
       });
     });
-    acts.append(renameBtn, pinBtn, crateBtn, delBtn);
+    acts.append(...[renameBtn, pinBtn, prof !== undefined ? listBtn : null, crateBtn, delBtn].filter(Boolean));   // no profiles until the Worker has them
     const errLine = el('p', 'sheet-msg');
     parts.push(acts, errLine);
 
@@ -604,7 +745,7 @@
   // The playlist fields a Worker reply can change
   const pick = d => {
     const out = {};
-    for (const key of ['labels', 'typed', 'items', 'notes', 'pinned', 'crate', 'renamesLeft', 'updated', 'created']) if (d[key] !== undefined) out[key] = d[key];
+    for (const key of ['labels', 'typed', 'items', 'notes', 'pinned', 'crate', 'listed', 'renamesLeft', 'updated', 'created']) if (d[key] !== undefined) out[key] = d[key];
     return out;
   };
 
@@ -785,6 +926,526 @@
     const k = mainKind(p);
     toast(`Added to ${p.id}${k ? ' ' + named(p, k) : ''}`);
     render();
+  }
+
+  // ---- Profiles ---------------------------------------------------------------------------------
+  // spotiky.com/@name: a handle, a name, a short bio and the playlists you pick (pinned ones first),
+  // private until you make it public. It can also show your linked Spotify account and what you're
+  // listening to, each only when switched on. Its picture is a record whose label carries your
+  // initial. You edit it in the page: on /account in place of its card, and on your own profile in
+  // place of its header.
+  const profileUrl = handle => `${SITE_BASE}/@${handle}`;
+  const canShare = () => typeof navigator.share === 'function';
+  const monthYear = at => { try { return at ? new Date(at).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : ''; } catch (e) { return ''; } };
+  function firstChar(s) {
+    s = String(s || '').trim();
+    if (!s) return '';
+    try { if (window.Intl && Intl.Segmenter) return [...new Intl.Segmenter().segment(s)][0].segment.toUpperCase(); } catch (e) {}
+    return [...s][0].toUpperCase();
+  }
+  // "just now", "5 minutes ago", "yesterday"
+  function ago(at) {
+    const s = Math.max(0, (Date.now() - at) / 1000);
+    if (s < 60) return 'just now';
+    try {
+      const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+      if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
+      if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
+      return rtf.format(-Math.round(s / 86400), 'day');
+    } catch (e) {
+      return shortDate(at);
+    }
+  }
+
+  // The label's colors come from when the profile was made, so they stay when the handle changes
+  function disc(handle, name, size, made) {
+    const d = el('div', 'pf-disc' + (handle ? '' : ' blank'), null, { 'aria-hidden': 'true' });
+    if (size) d.style.setProperty('--size', size + 'px');
+    const lbl = el('span', 'lbl', firstChar(name) || firstChar(handle) || '@');
+    if (handle) {
+      const [, label, on] = INKS[hashOf(made || handle) % INKS.length];
+      lbl.style.setProperty('--label', label);
+      lbl.style.setProperty('--on', on);
+    }
+    d.append(lbl);
+    return d;
+  }
+
+  function shareProfile(handle, name) {
+    navigator.share({ title: `${name || '@' + handle} on Spotiky`, url: profileUrl(handle) }).catch(() => {});
+  }
+
+  function copyProfileLink(handle, isPublic) {
+    writeLink(profileUrl(handle)).then(ok => toast(!ok ? "Couldn't copy. Open your profile and copy the address instead."
+      : isPublic ? 'Link copied' : 'Link copied. Only you can open it until your profile is public.'));
+  }
+
+  let spotifyLink = null;      // your linked Spotify account: { name, url, image, relink }
+  let spotifyLinking = false;  // whether this site can link Spotify accounts at all
+  let editorNode = null;       // the editor while it's open on /account, kept as the page redraws
+  // Tells the player page (index.html) whether to send what you play here
+  const setListenFlag = on => { try { localStorage.setItem('spotiky-listening', on ? '1' : '0'); } catch (e) {} };
+
+  // From /profile/mine
+  function takeMine(data) {
+    prof = data && 'profile' in data ? data.profile : undefined;
+    spotifyLink = (data && data.spotify) || null;
+    spotifyLinking = !!(data && data.spotifyLinking);
+    if (data && data.rules) profRules = data.rules;
+    if (prof !== undefined) setListenFlag(prof && prof.showListening);
+  }
+
+  // How a trip to Spotify went (spotiky.com/account?spotify=…)
+  const SPOTIFY_SAYS = {
+    linked: () => `Spotify linked${spotifyLink ? ' as ' + spotifyLink.name : ''}. Switch on what to show, then save.`,
+    cancelled: () => 'Linking Spotify was cancelled.',
+    expired: () => 'That took too long. Try linking Spotify again.',
+    'not-allowed': () => "Spotify didn't allow it. While Spotiky's Spotify app is in testing, only the accounts on its list can link.",
+    failed: () => "Couldn't link Spotify. Try again.",
+    off: () => "Linking Spotify isn't set up on this site yet.",
+    'other-browser': () => 'Finish linking Spotify in the same browser you started in. Try again here.',
+  };
+  const base64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+  // On top of /account: make your profile, or your link with what you can do with it
+  function profileCard() {
+    if (prof === undefined) return null;   // the Worker doesn't have profiles yet, or they didn't load
+    if (editorNode) return editorNode;
+    const card = el('section', 'pf-card', null, { 'aria-label': 'Your profile' });
+    const text = el('div');
+    const acts = el('div', 'pf-acts');
+    if (!prof) {
+      text.append(el('h2', null, 'Your profile'),
+        el('p', null, 'Get a link like spotiky.com/@yourname that shows the playlists you pick. It stays private until you make it public.'));
+      acts.append(btn('Make your profile', 'act go', openProfileEditor));
+      card.append(disc('', '', 56), text, acts);
+      return card;
+    }
+    const title = el('h2', null, prof.name || '@' + prof.handle);
+    title.append(el('span', 'pf-state ' + (prof.public ? 'on' : 'off'), prof.public ? 'Public' : 'Private'));
+    text.append(title, el('div', 'pf-at', (prof.name ? `@${prof.handle}, ` : '') + `${count(prof.listed, 'playlist', 'playlists')} on it`));
+    if (!prof.public) text.append(el('p', null, 'Only you can see it. Turn on Public profile in Edit profile to share it.'));
+    acts.append(el('code', null, profileUrl(prof.handle).replace('https://', '')), btn('Copy link', 'act', () => copyProfileLink(prof.handle, prof.public)));
+    if (canShare()) acts.append(btn('Share', 'act', () => shareProfile(prof.handle, prof.name)));
+    acts.append(link('View', 'act', '/@' + prof.handle), btn('Edit profile', 'act go', openProfileEditor));
+    card.append(disc(prof.handle, prof.name, 56, prof.created), text, acts);
+    return card;
+  }
+
+  // The editor on /account, where the card was
+  function openProfileEditor() {
+    if (!lib || prof === undefined) return;
+    closeMenus();
+    if (closeSheet) closeSheet();   // a playlist's sheet, if one is open
+    if (!editorNode) {
+      const done = () => { editorNode = null; render(); };
+      editorNode = profileEditor({ onSaved: done, onCancel: done, offerView: true });
+    }
+    render();
+    editorNode.scrollIntoView({ block: 'start' });
+    const first = editorNode.querySelector(prof ? '#pfName' : '#pfHandle');
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  // The editor itself, a form in the page. opts: { onSaved(), onCancel(), offerView }
+  function profileEditor({ onSaved, onCancel, offerView }) {
+    const was = prof || { handle: '', name: '', bio: '', public: false, showCodes: false, showSpotify: false, showListening: false };
+    const form = el('form', 'pf-edit', null, { 'aria-label': 'Your profile' });
+    form.noValidate = true;
+    form.append(el('h2', null, prof ? 'Edit your profile' : 'Make your profile'));
+    const cols = el('div', 'pf-cols');
+    const about = el('div', 'pf-col'), shows = el('div', 'pf-col');
+    about.append(el('h3', null, 'About you'));
+    shows.append(el('h3', null, 'Who sees what'));
+    cols.append(about, shows);
+    form.append(cols);
+
+    // The handle, checked as you type
+    const wrap = el('div', 'pf-handle');
+    const handle = el('input', 'tx', null, { id: 'pfHandle', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false',
+      maxlength: String(profRules.handleMax + 1), 'aria-describedby': 'pfHandleNote' });
+    handle.value = was.handle;
+    wrap.append(el('span', null, 'spotiky.com/@'), handle);
+    const note = el('p', 'pf-note', null, { id: 'pfHandleNote', 'aria-live': 'polite' });
+    about.append(el('label', 'fl', 'Handle', { for: 'pfHandle' }), wrap, note);
+    const setNote = (text, cls) => { note.textContent = text; note.className = 'pf-note' + (cls ? ' ' + cls : ''); };
+    const rulesNote = `${profRules.handleMin} to ${profRules.handleMax} lowercase letters, numbers, dots or underscores.`;
+    let checkTimer = null, checkSeq = 0;
+    function onHandle() {
+      const v = handle.value.replace(/^@+/, '').toLowerCase();
+      if (v !== handle.value) {
+        const pos = Math.max(0, (handle.selectionStart || 0) - (handle.value.length - v.length));
+        handle.value = v;
+        try { handle.setSelectionRange(pos, pos); } catch (e) {}
+      }
+      clearTimeout(checkTimer);
+      const seq = ++checkSeq;
+      if (!v) return setNote(rulesNote);
+      if (prof && v === prof.handle) return setNote('This is your handle.', 'ok');
+      if (prof && prof.handleChangesLeft <= 0) return setNote(`You've changed your handle ${profRules.changesPerDay} times today. Try again tomorrow.`, 'bad');
+      setNote('Checking…');
+      checkTimer = setTimeout(async () => {
+        const { ok, status, data } = await getWorker('/profile/check?handle=' + encodeURIComponent(v));
+        if (seq !== checkSeq) return;   // typed more since
+        if (!ok) return setNote(status === 0 ? "Couldn't check it. Check your connection." : data.error || "Couldn't check that handle.", 'bad');
+        if (data.error) return setNote(data.error, 'bad');
+        const moving = prof ? ` Your old link will lead here for ${profRules.holdDays} days.` : '';
+        setNote(data.free ? `spotiky.com/@${data.handle} is free.${moving}` : 'That handle is taken. Try another.', data.free ? 'ok' : 'bad');
+      }, 350);
+    }
+    handle.addEventListener('input', onHandle);
+    if (prof) setNote('This is your handle.', 'ok'); else setNote(rulesNote);
+
+    // Name and bio, with how much room is left
+    const field = (label, id, max, value, placeholder, multi) => {
+      const lbl = el('label', 'fl', label, { for: id });
+      const left = el('span');
+      lbl.append(left);
+      const input = multi ? el('textarea', null, null, { id, rows: '3', maxlength: String(max * 2), placeholder })
+        : el('input', 'tx', null, { id, maxlength: String(max * 2), autocomplete: 'off', placeholder });
+      input.value = value || '';
+      const err = el('p', 'pf-note pf-err', null, { 'aria-live': 'polite' });
+      const room = () => {
+        const n = [...input.value].length;
+        left.textContent = `${n}/${max}`;
+        left.style.color = n > max ? '#f15e6c' : '';
+      };
+      input.addEventListener('input', () => { room(); err.textContent = ''; err.className = 'pf-note pf-err'; });
+      room();
+      about.append(lbl, input, err);
+      return { input, err };
+    };
+    const name = field('Name', 'pfName', profRules.nameMax, was.name, 'How your name shows');
+    const bio = field('Bio', 'pfBio', profRules.bioMax, was.bio, 'A line about what you listen to', true);
+
+    // Who sees what
+    const toggle = (title, sub, on, id) => {
+      const l = el('label', 'pf-switch');
+      const box = el('input', 'toggle', null, { type: 'checkbox', role: 'switch', id });
+      box.checked = !!on;
+      l.append(el('strong', null, title), box, el('small', null, sub));
+      shows.append(l);
+      return box;
+    };
+    const pub = toggle('Public profile', 'Anyone with the link sees your name, bio and the playlists you pick. Off: only you can see it.', was.public, 'pfPublic');
+    const codes = toggle('Show the codes I named', 'The song codes you named, with their songs.', was.showCodes, 'pfCodes');
+
+    // Spotify: link it, then show it like a second name ("on Spotify as …")
+    let spToggle = null;
+    const spBox = el('div', 'pf-sp-box');
+    const spNote = el('p', 'pf-note pf-err', null, { 'aria-live': 'polite' });
+    const spSay = text => { spNote.textContent = text; spNote.className = 'pf-note pf-err bad'; };
+    function drawSpotify() {
+      spToggle = null;
+      if (!spotifyLink) {
+        if (!spotifyLinking) return spBox.replaceChildren();   // this site can't link Spotify yet
+        const row = el('div', 'pf-switch');
+        row.append(el('strong', null, 'Spotify'), btn('Link Spotify', 'act', linkNow, { id: 'pfLinkSpotify' }),
+          el('small', null, "Show your Spotify account here, and what you're playing on it. While Spotiky's Spotify app is in testing, only accounts on its list can link."));
+        return spBox.replaceChildren(row, spNote);
+      }
+      const l = el('label', 'pf-switch');
+      spToggle = el('input', 'toggle', null, { type: 'checkbox', role: 'switch', id: 'pfSpotify' });
+      spToggle.checked = !!was.showSpotify;
+      l.append(el('strong', null, 'Show my Spotify account'), spToggle, el('small', null, spotifyLink.relink
+        ? `Linked as ${spotifyLink.name}, but Spotify ended the sign-in (it lasts 6 months). Link again to show what you're playing there.`
+        : `Your profile says "on Spotify as ${spotifyLink.name}", with a link to your Spotify page.`));
+      const acts = el('div', 'pf-sp-acts');
+      if (spotifyLink.relink) acts.append(btn('Link again', 'act', linkNow));
+      acts.append(btn('Unlink Spotify', 'act', unlinkNow));
+      spBox.replaceChildren(l, acts, spNote);
+    }
+    async function linkNow(e) {
+      const b = e.currentTarget;
+      if (dirty()) return spSay('Save your changes first: linking Spotify leaves this page.');
+      b.disabled = true;
+      spNote.textContent = '';
+      // This browser's ticket for the trip: Spotify sends it back to spotiky.com/spotify/callback,
+      // which links only when the same ticket comes back with it
+      const nonce = base64url(crypto.getRandomValues(new Uint8Array(24)));
+      document.cookie = `spotiky_link=${nonce}; Path=/spotify; Max-Age=600; SameSite=Lax` + (location.protocol === 'https:' ? '; Secure' : '');
+      const { ok, status, data } = await postWorker('/spotify/link', { nonce });
+      if (!ok || !data.url) {
+        b.disabled = false;
+        return spSay(status === 0 ? "Couldn't reach Spotiky. Check your connection." : data.error || "Couldn't start linking. Try again.");
+      }
+      location.href = data.url;
+    }
+    async function unlinkNow(e) {
+      const b = e.currentTarget;
+      const wasClean = !dirty();
+      b.disabled = true;
+      const { ok, data } = await postWorker('/spotify/unlink', {});
+      if (!ok) { b.disabled = false; return spSay(data.error || "Couldn't unlink it. Try again."); }
+      spotifyLink = null;
+      drawSpotify();
+      if (wasClean) clean = snapshot();
+      toast("Spotify unlinked. To take Spotiky off your Spotify account too, remove it in Spotify's app settings.", 'Open',
+        () => window.open('https://www.spotify.com/account/apps/', '_blank', 'noopener'));
+    }
+    drawSpotify();
+    shows.append(spBox);
+    const listen = toggle("Show what I'm listening to",
+      'Playing now or last played, here on Spotiky (and on Spotify, if linked). Off: nothing is kept.', was.showListening, 'pfListening');
+
+    // Which playlists are on it
+    const chosen = new Map(lib.playlists.map(p => [p.id, !!p.listed]));
+    const head = el('div', 'pf-lists-head');
+    const shown = el('span', 'count');
+    const tally = () => { shown.textContent = ` ${[...chosen.values()].filter(Boolean).length} of ${lib.playlists.length}`; };
+    const h3 = el('h3', null, 'Playlists on it');
+    h3.append(shown);
+    head.append(h3);
+    form.append(head);
+    if (lib.playlists.length) {
+      const boxes = [];
+      const all = on => { for (const [p, cb] of boxes) { cb.checked = on; chosen.set(p.id, on); } tally(); };
+      const quick = el('div', 'row2');
+      quick.append(btn('All', null, () => all(true)), btn('None', null, () => all(false)));
+      head.append(quick);
+      const ul = el('ul', 'pf-lists', null, { 'aria-label': 'Playlists on your profile' });
+      const order = lib.playlists.slice().sort((x, y) => (Number(!!y.pinned) - Number(!!x.pinned)) || String(y.updated).localeCompare(String(x.updated)));
+      for (const p of order) {
+        const k = mainKind(p);
+        const cb = el('input', null, null, { type: 'checkbox' });
+        cb.checked = chosen.get(p.id);
+        cb.addEventListener('change', () => { chosen.set(p.id, cb.checked); tally(); });
+        boxes.push([p, cb]);
+        const words = el('span');
+        words.append(el('span', k && isTyped(p, k) ? 'typed-mark' : null, k ? named(p, k) : p.id),
+          el('small', null, count(songsIn(p), 'song', 'songs') + (p.pinned ? ', featured first' : '')));
+        const l = el('label');
+        l.append(sleeve(p), words, cb);
+        const li = el('li');
+        li.append(l);
+        ul.append(li);
+      }
+      form.append(ul, el('p', 'pf-lists-note', "Pinned playlists show first. The rest stay unlisted, not secret: anyone with a playlist's own link can still open it."));
+    } else {
+      form.append(el('p', 'pf-lists-note', 'No playlists yet. Make one, and it can go on your profile.'));
+    }
+    tally();
+
+    const foot = el('div', 'ed-foot');
+    const msg = el('div', 'left', null, { 'aria-live': 'polite' });
+    const btns = el('div', 'btns');
+    const saveBtn = el('button', null, prof ? 'Save' : 'Make profile', { type: 'submit' });
+    btns.append(btn('Cancel', 'secondary', () => onCancel()), saveBtn);
+    foot.append(msg, btns);
+    form.append(foot);
+
+    // What's changed, so linking Spotify (which leaves the page) can ask to save first
+    const snapshot = () => JSON.stringify([handle.value, name.input.value, bio.input.value, pub.checked, codes.checked,
+      spToggle ? spToggle.checked : null, listen.checked, [...chosen.entries()]]);
+    let clean = snapshot();
+    const dirty = () => snapshot() !== clean;
+
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const h = handle.value.replace(/^@+/, '').toLowerCase();
+      if (!h) { setNote('Pick a handle first.', 'bad'); handle.focus(); return; }
+      const changes = lib.playlists.filter(p => chosen.get(p.id) !== !!p.listed).map(p => [p.id, chosen.get(p.id)]);
+      const fields = { handle: h, name: name.input.value, bio: bio.input.value, public: pub.checked, showCodes: codes.checked,
+        showSpotify: spToggle ? spToggle.checked : !!was.showSpotify, showListening: listen.checked };
+      saveBtn.disabled = true;
+      msg.textContent = 'Saving…';
+      // a save carries up to 90 playlist changes; any more go in the saves after it
+      let res;
+      let i = 0;
+      do {
+        const part = changes.slice(i, i + 90);
+        res = await postWorker('/profile/save', { ...fields, lists: Object.fromEntries(part) });
+        if (!res.ok) break;
+        for (const [id, on] of part) { const p = lib.playlists.find(x => x.id === id); if (p) p.listed = on; }
+        i += 90;
+      } while (i < changes.length);
+      saveBtn.disabled = false;
+      const { ok, status, data } = res;
+      if (!ok) {
+        if (status === 401) {
+          signedOutLocally();
+          editorNode = null;
+          return renderSignedOut('Your sign-in has ended. Sign in again to make your profile.');
+        }
+        const text = status === 0 ? "Couldn't reach Spotiky. Check your connection." : data.error || "Couldn't save it. Try again.";
+        msg.textContent = text;
+        if (data.field === 'handle') { setNote(text, 'bad'); handle.focus(); }
+        for (const [f, box] of [['name', name], ['bio', bio]]) {
+          if (data.field === f) { box.err.textContent = text; box.err.className = 'pf-note pf-err bad'; box.input.focus(); }
+        }
+        return;
+      }
+      const wasPublic = !!(prof && prof.public);
+      prof = data.profile;
+      setListenFlag(prof.showListening);
+      onSaved();
+      toast(!prof.public ? 'Profile saved. Only you can see it.' : wasPublic ? 'Profile saved' : `Your profile is public at spotiky.com/@${prof.handle}`,
+        offerView ? 'View' : null, () => { location.href = '/@' + prof.handle; });
+    });
+    return form;
+  }
+
+  // spotiky.com/@name
+  async function profile(handle) {
+    const box = root();
+    if (!box) return;
+    box.hidden = false;
+    box.replaceChildren(nav(), el('p', 'no-match', 'Opening this profile…'));
+    const { ok, status, data } = await getWorker('/profile?handle=' + encodeURIComponent(handle));
+    if (ok && data.moved) return location.replace('/@' + data.moved + location.search);   // its owner changed their handle
+    if (!ok || !data.handle) {
+      if (status === 0 || status >= 500 || status === 429) {
+        return box.replaceChildren(nav(), emptyBox("Couldn't open this profile", status === 0 ? 'Check your connection, then reload this page.' : (data.error || 'Reload this page to try again.')));
+      }
+      return box.replaceChildren(nav(), emptyBox('No profile here',
+        'Profiles stay private until their owners make them public, and a handle can change. Check the link with whoever sent it.',
+        link(session ? 'Make your profile' : 'Make your own profile', null, '/account#profile')));
+    }
+    document.title = `${data.name || '@' + data.handle} · Spotiky`;
+    if (location.pathname !== '/@' + data.handle) history.replaceState(null, '', '/@' + data.handle + location.search);   // /@Alice/ -> /@alice
+    box.replaceChildren(nav(), ...profileParts(data));
+  }
+
+  // Your own profile, edited where its header was
+  async function editHere(d, b) {
+    b.disabled = true;
+    const [a, c] = await Promise.all([getWorker('/playlists/mine'), getWorker('/profile/mine')]);
+    b.disabled = false;
+    if (a.status === 401 || c.status === 401) { signedOutLocally(); return profile(d.handle); }
+    if (!a.ok || !c.ok) return toast("Couldn't open the editor. Try again.");
+    lib = a.data;
+    takeMine(c.data);
+    const box = root();
+    const editor = profileEditor({
+      onSaved: () => (prof.handle !== d.handle ? location.replace('/@' + prof.handle) : profile(prof.handle)),
+      onCancel: () => box.replaceChildren(nav(), ...profileParts(d)),
+    });
+    box.replaceChildren(nav(), editor);
+    editor.scrollIntoView({ block: 'start' });
+    editor.querySelector('#pfName').focus({ preventScroll: true });
+  }
+
+  function profileParts(d) {
+    const parts = [];
+    if (d.mine && !d.public) parts.push(el('p', 'pf-banner', 'Only you can see this page. Turn on Public profile in Edit profile to share it.'));
+    const head = el('header', 'pf-head');
+    const text = el('div');
+    text.append(el('h2', null, d.name || '@' + d.handle));
+    if (d.name) text.append(el('div', 'pf-at', '@' + d.handle));
+    if (d.spotify) {   // like a second name: "on Spotify as …", linked to their Spotify page
+      const sp = el('div', 'pf-sp', 'On Spotify as ');
+      sp.append(el('a', null, d.spotify.name, { href: d.spotify.url, target: '_blank', rel: 'noopener' }));
+      text.append(sp);
+    }
+    if (d.bio) text.append(el('p', 'pf-bio', d.bio));
+    if (d.listening) text.append(listeningCard(d.listening));
+    const meta = [count(d.playlists.length, 'playlist', 'playlists')];
+    if (d.showCodes && d.codes.length) meta.push(count(d.codes.length, 'code named', 'codes named'));
+    if (monthYear(d.since)) meta.push('on Spotiky since ' + monthYear(d.since));
+    text.append(el('p', 'pf-meta', meta.join(', ')));
+    const acts = el('div', 'pf-acts');
+    acts.append(btn('Copy link', 'act', () => copyProfileLink(d.handle, d.public)));
+    if (canShare()) acts.append(btn('Share', 'act', () => shareProfile(d.handle, d.name)));
+    if (d.mine) {
+      const edit = btn('Edit profile', 'act go', () => editHere(d, edit));
+      acts.append(edit);
+    }
+    text.append(acts);
+    head.append(disc(d.handle, d.name, 0, d.since), text);
+    parts.push(head);
+
+    const featured = d.playlists.filter(p => p.featured), rest = d.playlists.filter(p => !p.featured);
+    if (featured.length) {
+      const shelf = el('section', 'shelf', null, { 'aria-label': 'Featured' });
+      const sh = el('div', 'shelf-head');
+      sh.append(el('h2', null, 'Featured'));
+      const row = el('div', 'shelf-row');
+      for (const p of featured) row.append(publicTile(p));
+      shelf.append(sh, row);
+      parts.push(shelf);
+    }
+    if (rest.length || !featured.length) {
+      const s = el('section', 'pf-section', null, { 'aria-label': 'Playlists' });
+      s.append(el('h2', null, featured.length ? 'More playlists' : 'Playlists'));
+      if (rest.length) {
+        const grid = el('div', 'sleeves grid');
+        for (const p of rest) grid.append(publicTile(p));
+        s.append(grid);
+      } else {
+        s.append(d.mine
+          ? emptyBox('No playlists on your profile yet', 'Open a playlist in your collection and press Show on profile, or pick them in Edit profile.', link('Open your collection', null, '/account'))
+          : emptyBox('No playlists here yet', `@${d.handle} hasn't put any playlists on their profile yet.`));
+      }
+      parts.push(s);
+    }
+    if (d.showCodes && d.codes.length) {
+      const s = el('section', 'pf-section', null, { 'aria-label': 'Codes' });
+      s.append(el('h2', null, d.mine ? 'Codes you named' : `Codes @${d.handle} named`));
+      const rows = el('div', 'item-rows');
+      for (const c of d.codes) {
+        const row = el('div', 'item-row');
+        row.append(el('span', 'big ' + c.script, c.code));
+        const what = el('div', 'what');
+        const title = el('span', null, 'Song');
+        what.append(title, el('small', null, `${KIND_NAME[c.script]} code`));
+        trackName(c.track).then(n => { if (n) title.textContent = n; });
+        const acts2 = el('div', 'acts');
+        acts2.append(link('Play', 'act go', '/' + c.code), btn('Copy link', 'act', () => copied(writeLink(`${SITE_BASE}/${c.code}`))));
+        row.append(what, acts2);
+        rows.append(row);
+      }
+      s.append(rows);
+      parts.push(s);
+    }
+    if (!d.mine) {
+      const end = el('p', 'pf-end');
+      end.append(link('Make your own profile', null, '/account#profile'), document.createTextNode(' for the playlists you make.'));
+      parts.push(end);
+    }
+    return parts;
+  }
+
+  // What they're playing now, or played last, here or on Spotify, with a way to play it here too
+  function listeningCard(L) {
+    const card = el('div', 'pf-now' + (L.now ? ' live' : ''), null, { 'aria-label': L.now ? 'Listening now' : 'Last played' });
+    const where = L.source === 'spotify' ? 'on Spotify' : 'on Spotiky';
+    const clip = L.source === 'spotiky' && (L.start || L.end != null) ? '$' + L.start + (L.end != null ? '-' + L.end : '') : '';
+    const path = `/track/${L.track}` + (L.source === 'spotify' ? (L.now && L.progress ? '$' + L.progress : '') : clip);
+    const cover = el('div', 'cv');
+    const img = el('img', null, null, { alt: '', loading: 'lazy' });
+    img.hidden = true;
+    img.addEventListener('load', () => { img.hidden = false; });
+    cover.append(img);
+    const words = el('div', 'wd');
+    const title = el('a', 'tt', L.name || 'A song', { href: path });
+    const by = el('div', 'by', L.artist || '');
+    words.append(el('div', 'hd', L.now ? `Listening now ${where}` : `Last played ${ago(L.at)} ${where}`), title, by);
+    if (L.source === 'spotiky' && L.end != null) words.append(el('div', 'by', `Clip ${formatTime(L.start)}–${formatTime(L.end)}`));
+    if (L.image) img.src = L.image;
+    if (!L.name || !L.image) {
+      trackMeta(L.track).then(m => {
+        if (!m) return;
+        if (!L.name) { title.textContent = m.name; by.textContent = m.artist || ''; }
+        if (!L.image && m.image) img.src = m.image;
+      });
+    }
+    card.append(cover, words, link(L.now && L.source === 'spotify' ? 'Listen along' : 'Play it', 'act go', path));
+    return card;
+  }
+
+  // A playlist on someone's profile: its sleeve, opening the playlist
+  function publicTile(p) {
+    const k = mainKind(p);
+    const t = link(null, 'tile', playlistPathFor(p));
+    t.setAttribute('aria-label', `${k ? p.labels[k].code : p.id}, ${count(songsIn(p), 'song', 'songs')}`);
+    const cap = el('span', 'cap');
+    cap.append(el('span', k && isTyped(p, k) ? 'typed-mark' : null, k ? named(p, k) : p.id));
+    const sub = el('span', 'sub');
+    sub.append(el('span', null, count(songsIn(p), 'song', 'songs')));
+    const words = el('span');
+    words.append(cap, sub);
+    t.append(sleeve({ ...p, pinned: false }), words);
+    return t;
   }
 
   // ---- The label editor ----------------------------------------------------------------------
@@ -1045,5 +1706,5 @@
     draw(KINDS.find(k => !outOfRenames));
   }
 
-  window.SpotikyCollection = { start, openLabelEditor, render: () => render() };
+  window.SpotikyCollection = { start, openLabelEditor, render: () => render(), profile };
 })();

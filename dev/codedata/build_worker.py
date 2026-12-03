@@ -33,5 +33,17 @@ fills = {
 for key, value in fills.items():
     assert t.count(key) == 1, key
     t = t.replace(key, value)
+
+# preview-worker.js also has the /audio route (audio.js), which the template doesn't: a rebuild
+# keeps those two lines where they were, so building never drops them
+AUDIO_IMPORT = 'import { audio } from "./audio.js";'
+AUDIO_ROUTE = '    if (url.pathname.startsWith("/audio/")) return audio(request, env, ctx, url);'
+before = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
+kept = AUDIO_IMPORT in before and AUDIO_ROUTE in before
+if kept:
+    top, start = "// Workers AI models, in order.", "    const url = new URL(request.url);\n"
+    assert t.count(top) == 1 and t.count(start) == 1, "the template moved; put the /audio lines back by hand"
+    t = t.replace(top, AUDIO_IMPORT + "\n\n" + top).replace(start, start + AUDIO_ROUTE + "\n")
 OUT.write_text(t, encoding="utf-8")
-print(f"wrote {OUT} ({len(t.encode()):,} bytes): {len(glyphs)} glyphs, {len(pool)} Chinese characters, {len(emoji)} emoji ({len(toneable)} with skin tones), {len(en_block)} blocked English words")
+print(f"wrote {OUT} ({len(t.encode()):,} bytes): {len(glyphs)} glyphs, {len(pool)} Chinese characters, {len(emoji)} emoji ({len(toneable)} with skin tones), {len(en_block)} blocked English words"
+      + (", and kept its /audio route" if kept else ""))
