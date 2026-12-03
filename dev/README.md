@@ -20,13 +20,16 @@ Edit `dev/codedata/worker.template.js`, never `preview-worker.js` itself, then b
 
 The build fills in the hieroglyph signs, the Chinese characters, the emoji set and the English
 blocklist (LDNOOBW, CC BY 4.0) from `dev/codedata/out`, `dev/emojiwork` and `dev/dl_badwords`.
+`preview-worker.js` also has the `/audio` route (its import of `audio.js` and one line in
+`fetch`), which the template doesn't: the build keeps those two lines where they are.
 
 ## Tests
 
-Worker (Node 22+, no installs; a stand-in D1 database runs the real SQL):
+Worker (Node 22+, no installs; a stand-in D1 database runs the real SQL). The tests use a build
+of the template, without the `/audio` route:
 
-    cp preview-worker.js dev/tests/worker/worker.mjs
-    cd dev/tests/worker && for t in test test_ids test_share test_accounts test_collection test_previews; do node $t.mjs; done
+    python3 -I dev/codedata/build_worker.py dev/tests/worker/worker.mjs
+    cd dev/tests/worker && for t in test test_ids test_share test_accounts test_collection test_previews test_profiles; do node $t.mjs; done
 
 Browser (Playwright and Chrome):
 
@@ -35,10 +38,11 @@ Browser (Playwright and Chrome):
     NODE_PATH=$(npm root -g) node e2e_codes.js ../..
     NODE_PATH=$(npm root -g) node e2e_share.js ../.. shot.png ../fonts/hieroglyphs.woff2
     NODE_PATH=$(npm root -g) node e2e_collection.mjs ../.. [screenshot-folder]
+    NODE_PATH=$(npm root -g) node e2e_profile.mjs ../.. [screenshot-folder]
     NODE_PATH=$(npm root -g) node e2e_autostart.js ../../index.html
 
-`e2e_collection.mjs` runs the page against the real Worker code, so it needs the
-`worker.mjs` copy above.
+`e2e_collection.mjs` and `e2e_profile.mjs` run the page against the real Worker code, so they
+need the `worker.mjs` build above.
 
 Setup script (a stand-in Wrangler and Chrome):
 
@@ -49,7 +53,7 @@ Setup script (a stand-in Wrangler and Chrome):
 - The site: push to `main`; GitHub Pages serves it.
 - Link previews: the Worker also runs on `spotiky.com/*` (the route in `wrangler.jsonc`), in
   front of GitHub Pages. GitHub Pages sends every page address (`/track/ID$13-44`, `/夜光83`,
-  `/playlist/5mh夜歌`) as 404.html with status 404, and Discord and the other apps show no
+  `/playlist/5mh夜歌`, `/@name`) as 404.html with status 404, and Discord and the other apps show no
   preview for a 404, so the Worker sends those pages with status 200 and the song's title,
   artist, cover and times in the `<head>`. Everything else passes straight through. Discord
   keeps a preview for about 30 minutes: to see a change sooner, share the link with `?v=2`.

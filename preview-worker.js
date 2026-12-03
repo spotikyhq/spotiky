@@ -13,6 +13,12 @@
 //   POST /playlist/suggest    { items } -> an ID and a set of four labels for the playlist
 //   POST /playlist/save       { items, labels } saves it (signed in, it's yours); { edit: id, items } changes yours
 //   GET  /playlists/mine      the signed-in person's playlists
+//   POST /playlist/shelf      { id, pinned?, crate?, listed? } pins it, crates it, or shows it on your profile
+// Profiles: spotiky.com/@name, private until its owner makes it public
+//   GET  /profile?handle=name a public profile: { handle, name, bio, playlists, codes }; its owner sees it while private
+//   GET  /profile/mine        your profile and its settings ({ profile: null } before you pick a handle)
+//   GET  /profile/check?handle=name  whether a handle can be yours: { handle, free, error? }
+//   POST /profile/save        { handle, name, bio, public, showCodes, lists: { id: true | false } }
 // Accounts: email + a 6-digit code. Signed-in requests carry "Authorization: Bearer <token>".
 //   POST /auth/start          { email } -> emails a sign-in code
 //   POST /auth/verify         { email, code } -> { token }
@@ -688,6 +694,10 @@ const ROUTES = {
   "POST /labels": labelsFor,
   "GET /codes/mine": myCodes,
   "GET /sets": sets,
+  "GET /profile": getProfile,
+  "GET /profile/mine": myProfile,
+  "GET /profile/check": checkHandle,
+  "POST /profile/save": saveProfile,
   "POST /auth/start": startSignIn,
   "POST /auth/verify": verifySignIn,
   "GET /auth/me": me,
@@ -748,6 +758,15 @@ const SCHEMA = [
   // Song codes saved while signed in: shown in that person's collection, still everyone's to use
   `CREATE TABLE IF NOT EXISTS namers (code TEXT PRIMARY KEY, owner TEXT NOT NULL, at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS namers_by_owner ON namers (owner, at)`,
+  // Profiles: spotiky.com/@handle. Private (public = 0) until their owner says otherwise.
+  `CREATE TABLE IF NOT EXISTS profiles (owner TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '',
+     bio TEXT NOT NULL DEFAULT '', public INTEGER NOT NULL DEFAULT 0, show_codes INTEGER NOT NULL DEFAULT 0,
+     created TEXT NOT NULL, updated TEXT NOT NULL)`,
+  // Handles their owners moved away from, kept for them a while (until, in ms) so old links find the new one
+  `CREATE TABLE IF NOT EXISTS old_handles (handle TEXT PRIMARY KEY, owner TEXT NOT NULL, until INTEGER NOT NULL)`,
+  // The playlists an owner shows on their profile
+  `CREATE TABLE IF NOT EXISTS on_profile (list TEXT PRIMARY KEY, owner TEXT NOT NULL, at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS on_profile_by_owner ON on_profile (owner, at)`,
 ];
 
 const notSetUp = () => json({ error: "Codes aren't set up on this Worker yet. It needs its DB binding." }, 503);
@@ -1254,9 +1273,9 @@ async function getPlaylist({ url, request, env }) {
   return json(reply);
 }
 
-// A playlist with how its owner keeps it, and its liner notes
-const WITH_SHELF = `SELECT p.*, s.pinned AS pinned, s.crate AS crate, s.deleted AS deleted, n.notes AS liner
-  FROM playlists p LEFT JOIN shelf s ON s.id = p.id LEFT JOIN liner_notes n ON n.list = p.id`;
+// A playlist with how its owner keeps it (and whether it's on their profile), and its liner notes
+const WITH_SHELF = `SELECT p.*, s.pinned AS pinned, s.crate AS crate, s.deleted AS deleted, n.notes AS liner, o.at AS listed
+  FROM playlists p LEFT JOIN shelf s ON s.id = p.id LEFT JOIN liner_notes n ON n.list = p.id LEFT JOIN on_profile o ON o.list = p.id`;
 
 const parseDetail = d => { try { return JSON.parse(d) || {}; } catch (err) { return {}; } };
 const parseList = v => { try { const a = JSON.parse(v); return Array.isArray(a) ? a : null; } catch (err) { return null; } };
@@ -1385,9 +1404,9 @@ async function myPlaylists({ request, env }) {
   if (!env.DB) return notSetUp();
   const owner = await signedIn(request, env);
   if (!owner) return json({ error: "Sign in to see your playlists" }, 401);
-  const rows = (await env.DB.prepare(`SELECT p.*, s.pinned AS pinned, s.crate AS crate, n.notes AS liner,
+  const rows = (await env.DB.prepare(`SELECT p.*, s.pinned AS pinned, s.crate AS crate, n.notes AS liner, o.at AS listed,
       (SELECT COUNT(*) FROM playlist_history h WHERE h.list = p.id AND h.kind = 'rename' AND h.at > ?) AS renames
-    FROM playlists p LEFT JOIN shelf s ON s.id = p.id LEFT JOIN liner_notes n ON n.list = p.id
+    FROM playlists p LEFT JOIN shelf s ON s.id = p.id LEFT JOIN liner_notes n ON n.list = p.id LEFT JOIN on_profile o ON o.list = p.id
     WHERE p.owner = ? AND s.deleted IS NULL ORDER BY p.updated DESC LIMIT 300`).bind(dayAgo(), owner).all()).results;
   const playlists = rows.map(r => ({ ...playlistReply(r, owner, true), renamesLeft: Math.max(0, RENAMES_PER_DAY - r.renames) }));
   const crates = [...new Set(playlists.map(p => p.crate).filter(Boolean))].sort((a, b) => a.localeCompare(b));
@@ -1499,12 +1518,17 @@ function cleanNotes(value, items) {
     // no control or direction-changing characters; spaces squeezed
     const note = v.replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim();
     if ([...note].length > NOTE_MAX) return { error: `Note ${i + 1} is longer than ${NOTE_MAX} characters`, note: i };
-    const words = note.toLowerCase().split(/[^a-z]+/).filter(Boolean);
-    const pairs = words.slice(1).map((w, k) => words[k] + "-" + w);
-    if ([...words, ...pairs].some(w => EN_BLOCK.has(w))) return { error: `Note ${i + 1} uses a word Spotiky doesn't use`, note: i };
+    if (blockedWordIn(note)) return { error: `Note ${i + 1} uses a word Spotiky doesn't use`, note: i };
     notes.push(note);
   }
   return { notes: notes.some(Boolean) ? notes : null };
+}
+
+// Whether text uses a word, or a pair of words, from the English blocklist
+function blockedWordIn(text) {
+  const words = String(text).toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  const pairs = words.slice(1).map((w, k) => words[k] + "-" + w);
+  return [...words, ...pairs].some(w => EN_BLOCK.has(w));
 }
 
 const notesWrite = (db, id, notes) => notes
@@ -1658,7 +1682,8 @@ async function renamePlaylist({ body, request, env }) {
   return json({ ...playlistReply(saved, owner, true), renamesLeft: left - 1 });
 }
 
-// POST /playlist/shelf { id, pinned?, crate? }: pin to the featured shelf, or move into a crate
+// POST /playlist/shelf { id, pinned?, crate?, listed? }: pin to the featured shelf, move into a
+// crate, or show it on the owner's profile (listed: true) and take it off again
 async function shelvePlaylist({ body, request, env }) {
   if (!env.DB) return notSetUp();
   const db = env.DB;
@@ -1678,8 +1703,16 @@ async function shelvePlaylist({ body, request, env }) {
       ? body.crate.replace(/[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g, " ").replace(/\s+/g, " ").trim().slice(0, 24) || null
       : null;
   }
-  await shelfWrite(db, row.id, owner, pinned, crate, null).run();
-  return json({ id: row.id, pinned: !!pinned, crate });
+  const writes = [shelfWrite(db, row.id, owner, pinned, crate, null)];
+  let listed = !!row.listed;
+  if (typeof body.listed === "boolean" && body.listed !== listed) {
+    listed = body.listed;
+    writes.push(listed
+      ? db.prepare("INSERT OR IGNORE INTO on_profile (list, owner, at) VALUES (?, ?, ?)").bind(row.id, owner, new Date().toISOString())
+      : db.prepare("DELETE FROM on_profile WHERE list = ?").bind(row.id));
+  }
+  await db.batch(writes);
+  return json({ id: row.id, pinned: !!pinned, crate, listed });
 }
 
 const shelfWrite = (db, id, owner, pinned, crate, deleted) =>
@@ -1777,8 +1810,230 @@ function playlistReply(row, owner, withItems) {
   if (mine) {
     reply.pinned = !!row.pinned;
     reply.crate = row.crate || null;
+    reply.listed = !!row.listed;   // on the owner's profile
   }
   return reply;
+}
+
+// ---- Profiles: spotiky.com/@handle -------------------------------------------------------------
+// A profile is a handle, a display name, a short bio, and the playlists its owner chooses to show,
+// pinned ones first; it can also list the song codes they named. It's private until its owner
+// makes it public: until then its link answers as if nothing were there, for everyone but them.
+// Playlists left off a profile are unlisted, not secret: anyone with a playlist's link can open it.
+// A handle its owner moves away from stays theirs for HANDLE_HOLD_DAYS, and its link finds the
+// new one, so a shared link doesn't land on someone else.
+
+const HANDLE_MIN = 3, HANDLE_MAX = 20, NAME_MAX = 30, BIO_MAX = 160;
+const HANDLE_HOLD_DAYS = 30, HANDLE_CHANGES_PER_DAY = 3;
+const PROFILE_LISTS = 100;      // playlists a profile shows
+const LIST_CHANGES_MAX = 90;    // playlists one save can put on or take off (D1 allows 100 values per query)
+const HANDLE_SHAPE = /^[a-z0-9._]{3,20}$/;
+// Addresses the site uses or might, and names that would pass for Spotiky's (or Spotify's) own
+const RESERVED_HANDLES = new Set(["about", "account", "accounts", "admin", "administrator", "api", "app", "apps", "audio",
+  "auth", "beats", "blog", "code", "codes", "collection", "contact", "dev", "discord", "docs", "edit", "email", "explore",
+  "faq", "feed", "help", "home", "info", "legal", "login", "logout", "mail", "me", "mod", "moderator", "new", "news",
+  "null", "oembed", "official", "playlist", "playlists", "privacy", "profile", "profiles", "resume", "root", "search",
+  "security", "settings", "share", "signin", "signout", "signup", "site", "staff", "status", "support", "system", "team",
+  "terms", "track", "tracks", "undefined", "user", "users", "www", "you"]);
+const BRANDS = ["spotiky", "spotify"];
+// Words a handle can't hold anywhere, even run together with other letters (fuckyou, sh1tpost).
+// Shorter words only count on their own (big_ass is out, classic is fine).
+const HANDLE_BLOCK = ["fuck", "nigger", "nigga", "faggot", "whore", "bitch", "cunt", "pussy", "hitler"];
+const ID_BLOCK_WORDS = new Set(ID_BLOCK);
+const UNLEET = { 0: "o", 1: "i", 3: "e", 4: "a", 5: "s", 7: "t", 8: "b", 9: "g" };
+
+const cleanHandle = v => String(v == null ? "" : v).trim().replace(/^@/, "").toLowerCase();
+
+// Why a handle can't be used, or null
+function handleProblem(handle) {
+  if (handle.length < HANDLE_MIN || handle.length > HANDLE_MAX) return `A handle is ${HANDLE_MIN} to ${HANDLE_MAX} characters`;
+  if (!/^[a-z0-9._]+$/.test(handle)) return "Use letters, numbers, dots and underscores";
+  if (!/[a-z]/.test(handle)) return "A handle needs at least one letter";
+  if (!/^[a-z0-9]/.test(handle)) return "Start with a letter or a number";
+  if (/\.$|\.\./.test(handle)) return "A handle can't end with a dot or have two in a row";
+  const flat = handle.replace(/[._]/g, "");
+  if (RESERVED_HANDLES.has(handle) || RESERVED_HANDLES.has(flat) || BRANDS.some(b => flat.includes(b))) return "That handle is kept for Spotiky";
+  if (rudeHandle(handle)) return "That handle uses a word Spotiky doesn't use";
+  return null;
+}
+
+function rudeHandle(handle) {
+  const unleet = s => s.replace(/[0-9]/g, d => UNLEET[d] || d);
+  if (HANDLE_BLOCK.some(w => unleet(handle.replace(/[._]/g, "")).includes(w))) return true;
+  const words = handle.split(/[._]+/).map(s => unleet(s.replace(/^[0-9]+|[0-9]+$/g, ""))).filter(Boolean);
+  const pairs = words.slice(1).map((w, k) => words[k] + "-" + w);
+  return [...words, ...pairs].some(w => EN_BLOCK.has(w) || ID_BLOCK_WORDS.has(w));
+}
+
+// A display name or bio as typed -> { value } or { error }
+function profileText(v, max, what) {
+  if (v == null) return { value: "" };
+  if (typeof v !== "string") return { error: `Send your ${what} as text` };
+  // no control or direction-changing characters; spaces squeezed
+  const value = v.replace(/[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g, " ").replace(/\s+/g, " ").trim();
+  if ([...value].length > max) return { error: `Keep your ${what} to ${max} characters` };
+  if (blockedWordIn(value)) return { error: `Your ${what} uses a word Spotiky doesn't use` };
+  return { value };
+}
+
+// Whether a handle can be this owner's: nobody else has it, and nobody else moved away from it lately
+async function handleFree(db, handle, owner) {
+  const has = await db.prepare("SELECT owner FROM profiles WHERE handle = ?").bind(handle).first();
+  if (has) return !!owner && has.owner === owner;
+  const held = await db.prepare("SELECT owner FROM old_handles WHERE handle = ? AND until > ?").bind(handle, Date.now()).first();
+  return !held || (!!owner && held.owner === owner);
+}
+
+async function handleChangesLeft(db, owner) {
+  const n = await db.prepare("SELECT COUNT(*) AS n FROM sends WHERE key = ? AND at > ?").bind("handle:" + owner, Date.now() - DAY).first();
+  return Math.max(0, HANDLE_CHANGES_PER_DAY - ((n && n.n) || 0));
+}
+
+// The playlists on a profile, pinned ones first (in the order they were pinned), then the
+// most recently changed. Deleted ones are left out.
+const PROFILE_LISTS_SQL = `SELECT p.*, s.pinned AS pinned FROM on_profile o JOIN playlists p ON p.id = o.list
+  LEFT JOIN shelf s ON s.id = p.id WHERE o.owner = ? AND p.owner = ? AND s.deleted IS NULL
+  ORDER BY s.pinned IS NULL, s.pinned, p.updated DESC LIMIT ${PROFILE_LISTS}`;
+const profileLists = (db, owner) => db.prepare(PROFILE_LISTS_SQL).bind(owner, owner).all().then(r => r.results);
+
+// GET /profile?handle=name: a public profile. Its owner sees it while it's private too. A handle
+// its owner moved away from answers { moved: "newhandle" } while it's kept for them.
+async function getProfile({ url, request, env }) {
+  if (!env.DB) return notSetUp();
+  const db = env.DB;
+  const handle = cleanHandle(url.searchParams.get("handle"));
+  const none = () => json({ error: "No profile here. It may be private, or its link may have changed." }, 404);
+  if (!HANDLE_SHAPE.test(handle)) return none();
+  const viewer = await signedIn(request, env);
+  const row = await db.prepare("SELECT * FROM profiles WHERE handle = ?").bind(handle).first();
+  if (!row) {
+    const moved = await db.prepare(`SELECT p.handle AS handle, p.public AS public, p.owner AS owner FROM old_handles o
+      JOIN profiles p ON p.owner = o.owner WHERE o.handle = ? AND o.until > ?`).bind(handle, Date.now()).first();
+    if (moved && (moved.public || moved.owner === viewer)) return json({ moved: moved.handle });
+    return none();
+  }
+  const mine = !!viewer && viewer === row.owner;
+  if (!row.public && !mine) return none();
+  const [lists, codes] = await Promise.all([
+    profileLists(db, row.owner),
+    row.show_codes
+      ? db.prepare(`SELECT c.code, c.script, c.track, n.at FROM namers n JOIN song_codes c ON c.code = n.code
+          WHERE n.owner = ? ORDER BY n.at DESC LIMIT 100`).bind(row.owner).all().then(r => r.results)
+      : [],
+  ]);
+  return json({
+    handle: row.handle,
+    name: row.name || "",
+    bio: row.bio || "",
+    public: !!row.public,
+    showCodes: !!row.show_codes,
+    since: row.created,
+    mine,
+    playlists: lists.map(r => ({ ...playlistReply(r, null, true), featured: !!r.pinned })),
+    codes: codes.map(c => ({ code: c.code, script: c.script, track: c.track, at: c.at })),
+  }, 200, { "Cache-Control": "no-store" });
+}
+
+// Your profile as you set it, for /account
+async function ownProfile(db, row) {
+  const [lists, left] = await Promise.all([profileLists(db, row.owner), handleChangesLeft(db, row.owner)]);
+  return {
+    handle: row.handle, name: row.name || "", bio: row.bio || "", public: !!row.public, showCodes: !!row.show_codes,
+    created: row.created, updated: row.updated, listed: lists.length, handleChangesLeft: left,
+  };
+}
+
+const PROFILE_RULES = { handleMin: HANDLE_MIN, handleMax: HANDLE_MAX, nameMax: NAME_MAX, bioMax: BIO_MAX, holdDays: HANDLE_HOLD_DAYS, changesPerDay: HANDLE_CHANGES_PER_DAY };
+
+// GET /profile/mine
+async function myProfile({ request, env }) {
+  if (!env.DB) return notSetUp();
+  const owner = await signedIn(request, env);
+  if (!owner) return json({ error: "Sign in to see your profile" }, 401);
+  const row = await env.DB.prepare("SELECT * FROM profiles WHERE owner = ?").bind(owner).first();
+  return json({ profile: row ? await ownProfile(env.DB, row) : null, rules: PROFILE_RULES });
+}
+
+// GET /profile/check?handle=name: whether it can be yours, checked as you type
+async function checkHandle({ url, request, env }) {
+  if (!env.DB) return notSetUp();
+  const db = env.DB;
+  const handle = cleanHandle(url.searchParams.get("handle"));
+  const problem = handleProblem(handle);
+  if (problem) return json({ handle, free: false, error: problem });
+  if (!(await allow(db, "handle-check:" + (await ipKey(request, env)), 300, HOUR))) {
+    return json({ error: "Too many checks from here. Try again in a while." }, 429);
+  }
+  return json({ handle, free: await handleFree(db, handle, await signedIn(request, env)) });
+}
+
+// POST /profile/save { handle, name, bio, public, showCodes, lists }: makes your profile or changes
+// it. lists ({ playlistId: true | false }) puts your playlists on it or takes them off.
+async function saveProfile({ body, request, env }) {
+  if (!env.DB) return notSetUp();
+  const db = env.DB;
+  const owner = await signedIn(request, env);
+  if (!owner) return json({ error: "Sign in to make your profile" }, 401);
+  body = body && typeof body === "object" ? body : {};
+  const handle = cleanHandle(body.handle);
+  const problem = handleProblem(handle);
+  if (problem) return json({ error: problem, field: "handle" }, 400);
+  const name = profileText(body.name, NAME_MAX, "name");
+  if (name.error) return json({ ...name, field: "name" }, 400);
+  const bio = profileText(body.bio, BIO_MAX, "bio");
+  if (bio.error) return json({ ...bio, field: "bio" }, 400);
+  const lists = await listChanges(db, owner, body.lists);
+  if (lists.error) return json({ ...lists, field: "lists" }, 400);
+  if (!(await allow(db, "profile:" + owner, 60, HOUR))) return json({ error: "Too many changes. Try again in a while." }, 429);
+
+  const before = await db.prepare("SELECT * FROM profiles WHERE owner = ?").bind(owner).first();
+  if (!(await handleFree(db, handle, owner))) return json({ error: "That handle is taken. Try another.", field: "handle", taken: true }, 409);
+  const now = Date.now(), at = new Date(now).toISOString();
+  const writes = [];
+  if (before && before.handle !== handle) {
+    if ((await handleChangesLeft(db, owner)) <= 0) {
+      return json({ error: `You can change your handle ${HANDLE_CHANGES_PER_DAY} times a day. Try again tomorrow.`, field: "handle" }, 429);
+    }
+    // the old handle stays yours for a while, and its link finds your new one
+    writes.push(db.prepare(`INSERT INTO old_handles (handle, owner, until) VALUES (?, ?, ?)
+      ON CONFLICT (handle) DO UPDATE SET owner = excluded.owner, until = excluded.until`).bind(before.handle, owner, now + HANDLE_HOLD_DAYS * DAY));
+    writes.push(db.prepare("INSERT INTO sends (key, at) VALUES (?, ?)").bind("handle:" + owner, now));
+  }
+  writes.push(db.prepare("DELETE FROM old_handles WHERE handle = ? AND owner = ?").bind(handle, owner));   // taking back one of your own
+  const pub = body.public === true ? 1 : 0, codes = body.showCodes === true ? 1 : 0;
+  writes.push(before
+    ? db.prepare("UPDATE profiles SET handle = ?, name = ?, bio = ?, public = ?, show_codes = ?, updated = ? WHERE owner = ?")
+        .bind(handle, name.value, bio.value, pub, codes, at, owner)
+    : db.prepare("INSERT INTO profiles (owner, handle, name, bio, public, show_codes, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(owner, handle, name.value, bio.value, pub, codes, at, at));
+  writes.push(...lists.writes(at));
+  try {
+    await db.batch(writes);   // all or nothing
+  } catch (err) {
+    if (isConflict(err)) return json({ error: "That handle is taken. Try another.", field: "handle", taken: true }, 409);
+    throw err;
+  }
+  const row = await db.prepare("SELECT * FROM profiles WHERE owner = ?").bind(owner).first();
+  return json({ profile: await ownProfile(db, row) });
+}
+
+// { id: true | false } -> { writes(at) } putting those playlists (only the owner's own) on the
+// profile or taking them off, or { error }
+async function listChanges(db, owner, given) {
+  if (given == null) return { writes: () => [] };
+  if (typeof given !== "object" || Array.isArray(given)) return { error: "Send the playlists as { id: true or false }" };
+  const entries = Object.entries(given).map(([id, on]) => [String(id).toLowerCase(), on === true])
+    .filter(([id]) => PLAYLIST_ID_RE.test(id));
+  if (entries.length > LIST_CHANGES_MAX) return { error: `Change up to ${LIST_CHANGES_MAX} playlists at a time` };
+  const on = entries.filter(e => e[1]).map(e => e[0]), off = entries.filter(e => !e[1]).map(e => e[0]);
+  const marks = n => Array(n).fill("?").join(",");
+  return {
+    writes: at => [
+      ...(on.length ? [db.prepare(`INSERT OR IGNORE INTO on_profile (list, owner, at) SELECT id, owner, ? FROM playlists
+          WHERE owner = ? AND id IN (${marks(on.length)})`).bind(at, owner, ...on)] : []),
+      ...(off.length ? [db.prepare(`DELETE FROM on_profile WHERE owner = ? AND list IN (${marks(off.length)})`).bind(owner, ...off)] : []),
+    ],
+  };
 }
 
 // ---- Accounts: email + a 6-digit code ----------------------------------------------------------
@@ -2060,7 +2315,7 @@ async function preview(url) {
 
 // ---- spotiky.com: pages with link previews ----------------------------------------------------
 // The Worker also runs in front of GitHub Pages on spotiky.com (the route in wrangler.jsonc).
-// GitHub Pages answers every page address (/track/ID$13-44, /夜光83-105, /playlist/5mh夜歌)
+// GitHub Pages answers every page address (/track/ID$13-44, /夜光83-105, /playlist/5mh夜歌, /@name)
 // with 404.html, which is the page itself sent with status 404, and Discord, iMessage,
 // WhatsApp, Slack and X show no preview for a 404. So for those addresses the Worker sends the
 // same page with status 200, with the song's title, artist, cover and clip times in its <head>.
@@ -2086,6 +2341,8 @@ const MAKER_CARD = { type: "website", title: "Make a playlist on Spotiky", descr
 const ACCOUNT_CARD = { type: "website", title: "Your Spotiky collection", description: "Your playlists, the codes you named and your clips." };
 // The collection page's sleeve colors, so a playlist's preview matches its sleeve
 const SLEEVES = ["#2b4c7e", "#7a2e3b", "#1f5c4a", "#5b3a82", "#b8532c", "#233d3f", "#8a6d1f", "#2f2f2f", "#3e5f8a", "#6b4f3a", "#1d4b2c", "#4a2545"];
+// …and their record labels, the color of a profile's picture
+const RECORD_LABELS = ["#f2c14e", "#f4d6c6", "#ece5cf", "#f0a6c8", "#1d1d1d", "#9ed9c9", "#f7f0dc", "#e2533d", "#e7eef6", "#e8c27a", "#d9f27a", "#ffb38a"];
 const hashOf = s => { let x = 2166136261; for (const c of String(s)) x = Math.imul(x ^ c.codePointAt(0), 16777619); return x >>> 0; };
 
 // Links as the page reads them (index.html): a time is 83, 1:23, 1.23 or 1:02:03, and a clip
@@ -2123,6 +2380,7 @@ async function site(request, env, ctx, url) {
       fresh(request.method === "HEAD" ? new Request(request, { method: "GET" }) : request),
       within(card, bot ? BOT_WAIT : PERSON_WAIT),
     ]);
+    if (found && found.moved) return Response.redirect(`${SITE}/@${found.moved}`, 302);   // a profile's old handle
     return await withCard(page, found === undefined ? fallbackCard(route) : found, request, url);
   } catch (err) {
     return fresh(request);
@@ -2140,6 +2398,8 @@ function pageRoute(url) {
   const path = decodeSafe(url.pathname);
   const full = path + decodeSafe(url.search);   // a time can sit in the query: /track/ID?si=abc&t=1:23
   if (/^\/account\/?$/i.test(path)) return { kind: "page", card: ACCOUNT_CARD };
+  const at = path.match(/^\/@([a-z0-9._]{3,20})\/?$/i);
+  if (at) return { kind: "profile", handle: at[1].toLowerCase() };
   const pl = path.match(/^\/playlist(?:\/(.*))?$/i);
   if (pl) {
     const list = (pl[1] || "").replace(/\/+$/, "");
@@ -2193,6 +2453,7 @@ async function previewFor(route, env) {
     const id = await trackForCode(db, route.code);
     return id ? trackCard({ ...route, id }, route.code, db) : null;
   }
+  if (route.kind === "profile") return profileCard(db, route.handle);
   if (route.kind === "list") {
     const row = await db.prepare(`SELECT p.items AS items, p.labels AS labels, s.deleted AS deleted
       FROM playlists p LEFT JOIN shelf s ON s.id = p.id WHERE p.id = ?`).bind(route.id).first();
@@ -2239,9 +2500,36 @@ async function playlistCard(pieces, db, name, seed) {
   };
 }
 
+// A public profile: its name and bio, how many playlists, and the cover of the first song on the
+// first one. A private profile has no card (its page stays a 404, like no profile at all). A
+// handle its owner moved away from sends people to the new one.
+async function profileCard(db, handle) {
+  const row = await db.prepare("SELECT owner, handle, name, bio, public, created FROM profiles WHERE handle = ?").bind(handle).first();
+  if (!row) {
+    const moved = await db.prepare(`SELECT p.handle AS handle FROM old_handles o JOIN profiles p ON p.owner = o.owner
+      WHERE o.handle = ? AND o.until > ? AND p.public = 1`).bind(handle, Date.now()).first();
+    return moved ? { moved: moved.handle } : null;
+  }
+  if (!row.public) return null;
+  const lists = await profileLists(db, row.owner);
+  const n = lists.length;
+  const first = n ? await trackOf(lists[0].items.split(",")[0], db).catch(() => null) : null;
+  const song = first ? await songDetails(first) : null;
+  const count = `${n} ${n === 1 ? "playlist" : "playlists"}`;
+  return {
+    type: "profile",
+    title: row.name ? `${row.name} (@${row.handle})` : `@${row.handle}`,
+    description: row.bio || `${count} on Spotiky`,
+    author: { name: `@${row.handle} · ${count}` },
+    image: song && song.image ? { ...song.image, alt: `Cover art for ${song.title}` } : null,
+    color: brighten(RECORD_LABELS[hashOf(row.created || row.handle) % RECORD_LABELS.length]),   // the label on their picture
+  };
+}
+
 // While the song details are still on their way, a card that needs none of them
 function fallbackCard(route) {
   if (route.kind === "page") return route.card;
+  if (route.kind === "profile") return { type: "profile", title: `@${route.handle} on Spotiky`, description: "Playlists and clips on Spotiky.", color: GREEN };
   if (route.kind === "track" || route.kind === "code") {
     return { type: "music.song", title: "Play this song on Spotiky", description: [clipText(route.start, route.end), route.code].filter(Boolean).join(" · "), color: GREEN };
   }
@@ -2396,17 +2684,19 @@ function colorIn(html) {
   return m && m[2] !== "true" ? brighten(m[1]) : null;
 }
 
-// The same hue, raised to half lightness when darker, so the stripe beside a preview shows on
-// Discord's dark and light themes alike
+// The same hue, raised to half lightness when darker (and brought down to 0.65 when much lighter,
+// like a profile's pale record label), so the stripe beside a preview shows on Discord's dark and
+// light themes alike
 function brighten(hex) {
   const n = parseInt(hex.slice(1), 16);
   const r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
   const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
-  if (l >= 0.5) return hex.toLowerCase();
+  if (l >= 0.5 && l <= 0.65) return hex.toLowerCase();
+  const goal = l < 0.5 ? 0.5 : 0.65;
   const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
   let h = 0;
   if (d) h = (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
-  const c = s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = 0.5 - c / 2;   // lightness 0.5
+  const c = (1 - Math.abs(2 * goal - 1)) * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = goal - c / 2;
   const [r1, g1, b1] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
   const to = v => Math.round((v + m) * 255).toString(16).padStart(2, "0");
   return `#${to(r1)}${to(g1)}${to(b1)}`;
@@ -2485,7 +2775,7 @@ async function oembedFor(url, env) {
   const route = page && (SITE_HOSTS.has(page.hostname) ? pageRoute(page) : spotifyRoute(page));
   const found = route ? await within(previewFor(route, env), BOT_WAIT) : null;
   const card = found === undefined ? fallbackCard(route) : found;
-  if (!card || card === GONE) return json({ error: "No preview for that address" }, 404);
+  if (!card || card === GONE || card.moved) return json({ error: "No preview for that address" }, 404);
   const out = { version: "1.0", type: "link", provider_name: "Spotiky", provider_url: SITE, title: card.title };
   if (card.author) {
     out.author_name = card.author.name;

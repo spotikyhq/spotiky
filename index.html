@@ -357,9 +357,11 @@
     const PREVIEW_WORKER = "https://spotiky-preview.spotikyhq.workers.dev";
     const SHARE_BASE = "https://open.spotiky.com";   // track links mirror open.spotify.com
     const SITE_BASE = "https://spotiky.com";         // playlist and code links don't need open.
-    // spotiky.com/account is your collection; every other address opens the list, with a song,
-    // a code or a playlist in it ('playlist' names that list editor, one song or many)
-    const view = /^\/account\/?$/i.test(location.pathname) ? 'account' : 'playlist';
+    // spotiky.com/account is your collection and spotiky.com/@name a profile; every other address
+    // opens the list, with a song, a code or a playlist in it ('playlist' names that list editor,
+    // one song or many)
+    const view = /^\/account\/?$/i.test(location.pathname) ? 'account'
+      : /^\/@[a-z0-9._]+\/?$/i.test(location.pathname) ? 'profile' : 'playlist';
 
     let controller = null;
     let pendingAction = null;   // runs once the Spotify player is ready
@@ -2335,7 +2337,7 @@
 
     // spotiky.com/account: the collection page lives in collection.js, loaded when it's needed
     // (it also holds the label editor the playlist page uses)
-    const COLLECTION_JS = '/collection.js?v=1';
+    const COLLECTION_JS = '/collection.js?v=2';
     let collectionLoad = null;
     function loadCollection() {
       if (window.SpotikyCollection) return Promise.resolve(window.SpotikyCollection);
@@ -2366,6 +2368,25 @@
 
     function showCollection() {
       loadCollection().then(c => c.start(), () => {
+        document.getElementById('collectionView').textContent = "Couldn't load this page. Check your connection and reload.";
+      });
+    }
+
+    // spotiky.com/@name: someone's profile, drawn by collection.js
+    const profileHandle = () => decodeSafe(location.pathname).replace(/^\/@/, '').replace(/\/+$/, '');
+    function initProfileView() {
+      document.getElementById('playlistView').hidden = true;
+      document.getElementById('editorHint').hidden = true;
+      document.getElementById('subtitle').hidden = true;
+      document.body.classList.add('wide');
+      const box = document.getElementById('collectionView');
+      box.hidden = false;
+      box.textContent = 'Opening this profile…';
+      showProfile();
+    }
+
+    function showProfile() {
+      loadCollection().then(c => c.profile(profileHandle()), () => {
         document.getElementById('collectionView').textContent = "Couldn't load this page. Check your connection and reload.";
       });
     }
@@ -2468,6 +2489,7 @@
       if (share && share.playlist) closeShare();
       renderAccount('Signed out.', true);
       if (view === 'account') showCollection();
+      if (view === 'profile') showProfile();
     }
 
     // Signing in on a playlist's page: if it's yours, you can edit it now
@@ -2476,6 +2498,7 @@
         document.getElementById('accountPanel').hidden = true;
         return showCollection();
       }
+      if (view === 'profile') return showProfile();   // your own profile shows its Edit button, even while private
       if (share && share.playlist && !share.saved) closeShare();   // its suggestion was for someone signed out
       if (!listLink) return showOwnerBar();
       const { ok, data } = await getWorker('/playlist?id=' + listLink.id);
@@ -2540,6 +2563,7 @@
     }
 
     if (view === 'account') initAccountView();
+    else if (view === 'profile') initProfileView();
     else initEditor();
 
     // Connect to Spotify's player whether its script finished before this one or finishes later

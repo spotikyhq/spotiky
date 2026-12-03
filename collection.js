@@ -185,6 +185,88 @@
   .picker .under { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 0.75rem; color: #8a8a8a; align-items: center; }
   .picker .under button { width: auto; margin: 0; padding: 6px 12px; font-size: 0.8rem; background: #282828; }
 
+  /* Profiles. The picture is a record: grooves, and a label in the sleeve inks with an initial on it */
+  .pf-disc { --size: 64px; position: relative; width: var(--size); height: var(--size); flex: none; border-radius: 50%; display: grid; place-items: center;
+             background: repeating-radial-gradient(circle at 50% 50%, #141414 0 1.2px, #202020 1.2px 2.6px); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.07), 0 2px 10px rgba(0,0,0,0.35); }
+  .pf-disc .lbl { width: 54%; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; background: var(--label); color: var(--on);
+                  font-size: calc(var(--size) * 0.23); font-weight: 800; line-height: 1; box-shadow: 0 0 0 calc(var(--size) * 0.02) rgba(0,0,0,0.2); }
+  .pf-disc.blank .lbl { background: #2c2c2c; color: #8a8a8a; }
+
+  /* Your profile, on top of /account */
+  .pf-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px 16px; align-items: center; margin: 0 0 22px; padding: 16px; border-radius: 14px; background: #181818; }
+  .pf-card h2 { margin: 0; font-size: 1.1rem; line-height: 1.3; overflow-wrap: anywhere; }
+  .pf-card p { margin: 4px 0 0; font-size: 0.85rem; color: #9a9a9a; }
+  .pf-at { color: #b3b3b3; font-size: 0.9rem; overflow-wrap: anywhere; }
+  .pf-state { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 99px; font-size: 0.72rem; font-weight: 600; vertical-align: 2px; }
+  .pf-state.on { background: #15291c; color: #8ee0a8; }
+  .pf-state.off { background: #262626; color: #b3b3b3; }
+  .pf-acts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pf-acts code { flex: 1 1 200px; padding: 8px 10px; font-size: 0.85rem; overflow-wrap: anywhere; }
+  .on-pf { color: #8ee0a8; }
+
+  /* The profile editor */
+  .pf-form h2 { margin: 0 0 4px; font-size: 1.25rem; color: #fff; padding-right: 36px; }
+  .pf-form .ed-intro { margin-bottom: 4px; }
+  .pf-form label.fl { display: flex; justify-content: space-between; gap: 10px; margin: 16px 0 6px; font-size: 0.85rem; color: #fff; font-weight: 600; }
+  .pf-form label.fl span { color: #8a8a8a; font-weight: 400; font-variant-numeric: tabular-nums; }
+  .pf-form input.tx, .pf-form textarea { margin: 0; }
+  .pf-form textarea { width: 100%; min-height: 64px; resize: vertical; padding: 10px 14px; border: none; border-radius: 8px; background: #282828; color: #fff; font: inherit; font-size: 16px; line-height: 1.4; }
+  .pf-form textarea:focus { outline: 2px solid #1DB954; }
+  .pf-handle { display: flex; align-items: center; border-radius: 8px; background: #282828; }
+  .pf-handle:focus-within { outline: 2px solid #1DB954; }
+  .pf-handle span { padding-left: 14px; color: #8a8a8a; white-space: nowrap; font-size: 16px; }
+  .pf-handle input { margin: 0; padding-left: 1px; background: transparent; }
+  .pf-handle input:focus { outline: none; }
+  .pf-note { min-height: 1.2em; margin: 6px 2px 0; font-size: 0.78rem; color: #8a8a8a; }
+  .pf-note.ok { color: #1DB954; }
+  .pf-note.bad { color: #f15e6c; }
+  .pf-note.pf-err:empty { display: none; }
+  .pf-switch { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 14px; align-items: center; margin: 4px 0 0; padding: 12px 0; border-top: 1px solid #262626; cursor: pointer; }
+  .pf-switch strong { color: #fff; font-size: 0.92rem; font-weight: 600; }
+  .pf-switch small { grid-column: 1; color: #8a8a8a; font-size: 0.78rem; line-height: 1.35; }
+  .pf-switch input { grid-column: 2; grid-row: 1 / span 2; }
+  input.toggle { appearance: none; -webkit-appearance: none; position: relative; width: 42px; height: 24px; margin: 0; padding: 0; border-radius: 99px; background: #3a3a3a; cursor: pointer; transition: background 0.15s; }
+  input.toggle::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+  input.toggle:checked { background: #1DB954; }
+  input.toggle:checked::after { transform: translateX(18px); }
+  input.toggle:focus-visible { outline: 2px solid #1DB954; outline-offset: 2px; }
+  .pf-lists-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin: 16px 0 6px; }
+  .pf-lists-head h3 { margin: 0; }
+  .pf-lists-head .count { color: #8a8a8a; font-weight: 400; }
+  .pf-lists-head .row2 { display: flex; gap: 6px; }
+  .pf-lists-head button { width: auto; margin: 0; padding: 4px 10px; background: #282828; font-size: 0.78rem; font-weight: 500; border-radius: 99px; }
+  .pf-lists { list-style: none; margin: 0; padding: 4px; max-height: 260px; overflow-y: auto; border-radius: 10px; background: #121212; }
+  .pf-lists label { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; align-items: center; margin: 0; padding: 6px 8px; border-radius: 8px;
+                    color: #ddd; font-size: 0.9rem; cursor: pointer; }
+  .pf-lists label:hover { background: #1c1c1c; }
+  .pf-lists .sleeve { width: 34px; }
+  .pf-lists .sleeve .sid, .pf-lists .sleeve .pin, .pf-lists .sleeve .draft { display: none; }
+  .pf-lists small { display: block; color: #8a8a8a; font-size: 0.75rem; }
+  .pf-lists input[type=checkbox] { width: 18px; height: 18px; margin: 0; padding: 0; accent-color: #1DB954; }
+  .pf-lists-note { margin: 8px 2px 0; font-size: 0.78rem; color: #8a8a8a; }
+
+  /* spotiky.com/@name */
+  .pf-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px 24px; align-items: center; margin: 8px 0 30px; }
+  .pf-head .pf-disc { --size: 120px; }
+  .pf-head h2 { margin: 0; font-size: 2.1rem; font-weight: 800; line-height: 1.1; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+  .pf-head .pf-at { margin-top: 4px; font-size: 0.95rem; }
+  .pf-bio { margin: 10px 0 0; max-width: 60ch; color: #ddd; font-size: 0.95rem; overflow-wrap: anywhere; }
+  .pf-meta { margin: 8px 0 0; color: #8a8a8a; font-size: 0.85rem; }
+  .pf-head .pf-acts { grid-column: auto; margin-top: 14px; }
+  .pf-banner { margin: 0 0 18px; padding: 10px 14px; border: 1px solid #6b5a24; border-radius: 10px; background: #2a2414; color: #f1e3b4; font-size: 0.9rem; }
+  .pf-banner a { color: #f2c14e; font-weight: 600; }
+  .pf-section { margin: 0 0 30px; }
+  .pf-section > h2 { margin: 0 0 12px; font-size: 1.05rem; }
+  a.tile { text-decoration: none; }
+  .pf-end { margin: 8px 0 0; font-size: 0.9rem; color: #8a8a8a; }
+  .pf-end a { color: #1DB954; font-weight: 600; text-decoration: none; }
+  @media (max-width: 560px) {
+    .pf-head { grid-template-columns: 1fr; gap: 14px; }
+    .pf-head .pf-disc { --size: 96px; }
+    .pf-head h2 { font-size: 1.7rem; }
+    .pf-card { grid-template-columns: auto minmax(0, 1fr); }
+  }
+
   /* Menus and the toast */
   .menu { position: absolute; z-index: 50; background: #242424; border-radius: 10px; padding: 6px; min-width: 220px; max-height: 300px; overflow-y: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
   .menu button, .menu a { display: block; width: 100%; margin: 0; padding: 9px 10px; background: none; color: #fff; text-align: left; font-size: 0.9rem; font-weight: 400; border-radius: 6px; text-decoration: none; }
@@ -321,6 +403,8 @@
   // ---- Loading ------------------------------------------------------------------------------
   let lib = null;      // { playlists, crates, maxPinned, renamesPerDay }
   let myCodes = null;  // [{ code, script, track, at, chars }]
+  let prof;            // your profile: null before you make one, undefined when it couldn't be loaded
+  let profRules = { handleMin: 3, handleMax: 20, nameMax: 30, bioMax: 160, holdDays: 30, changesPerDay: 3 };
   const ui = { tab: 'playlists', q: '', sort: 'recent', crate: 'all', layout: savedLayout() };
 
   function savedLayout() {
@@ -334,7 +418,7 @@
     box.hidden = false;
     if (!session) return renderSignedOut();
     box.replaceChildren(nav(), el('p', 'no-match', 'Opening your collection…'));
-    const [a, b] = await Promise.all([getWorker('/playlists/mine'), getWorker('/codes/mine')]);
+    const [a, b, c] = await Promise.all([getWorker('/playlists/mine'), getWorker('/codes/mine'), getWorker('/profile/mine')]);
     if (a.status === 401 || b.status === 401) {
       signedOutLocally();
       return renderSignedOut('Your sign-in has ended. Sign in again to see your collection.');
@@ -344,7 +428,14 @@
     }
     lib = a.data;
     myCodes = b.ok ? b.data.codes : [];
+    prof = c.ok && c.data && 'profile' in c.data ? c.data.profile : undefined;
+    if (c.ok && c.data && c.data.rules) profRules = c.data.rules;
     render();
+    // spotiky.com/account#profile (the Edit profile button on your profile page) opens the editor
+    if (location.hash === '#profile' && prof !== undefined) {
+      history.replaceState(null, '', location.pathname + location.search);
+      openProfileEditor();
+    }
   }
 
   function nav() {
@@ -368,7 +459,7 @@
       if (f) f.focus();
     });
     root().replaceChildren(nav(), emptyBox('Your collection',
-      message || 'Sign in to keep your playlists here: rename them, pin your favorites, sort them into crates, and see the song codes you named.', signInBtn));
+      message || 'Sign in to keep your playlists here: rename them, pin your favorites, sort them into crates, see the song codes you named, and make a profile to share them from.', signInBtn));
   }
 
   // ---- The page -------------------------------------------------------------------------------
@@ -387,7 +478,8 @@
     if (ui.tab === 'playlists') body.append(...playlistsTab());
     else if (ui.tab === 'codes') body.append(...codesTab());
     else body.append(...clipsTab(clips));
-    root().replaceChildren(nav(), tabs, body);
+    const card = profileCard();
+    root().replaceChildren(...[nav(), card, tabs, body].filter(Boolean));
   }
 
   function playlistsTab() {
@@ -487,6 +579,7 @@
     const sub = el('span', 'sub');
     sub.append(el('span', null, count(songsIn(p), 'song', 'songs')));
     if (p.crate) sub.append(el('span', null, p.crate));
+    if (p.listed) sub.append(el('span', 'on-pf', 'On profile'));
     const text = el('span');
     text.append(cap, sub);
     t.append(sleeve(p), text, el('span', 'when', shortDate(p.updated)));
@@ -573,6 +666,20 @@
       drawBehind();
       toast(p.pinned ? 'Pinned to Featured' : 'Unpinned');
     });
+    const listBtn = btn(p.listed ? 'Take off profile' : 'Show on profile', 'act', async () => {
+      listBtn.disabled = true;
+      const { ok, data } = await postWorker('/playlist/shelf', { id: p.id, listed: !p.listed });
+      listBtn.disabled = false;
+      if (!ok) { errLine.textContent = data.error || "Couldn't change your profile. Try again."; return; }
+      if (prof && data.listed !== p.listed) prof.listed += data.listed ? 1 : -1;
+      p.listed = data.listed;
+      redraw();
+      drawBehind();
+      toast(!p.listed ? 'Taken off your profile'
+        : !prof ? 'On your profile. Pick a handle to share it.'
+        : prof.public ? 'On your profile' : 'On your profile. It stays private until you make it public.',
+      !p.listed || (prof && prof.public) ? null : prof ? 'Edit profile' : 'Make profile', openProfileEditor);
+    });
     const crateBtn = btn(p.crate ? 'Move to crate' : 'Put in a crate', 'act', () => crateMenu(crateBtn, p, redraw));
     crateBtn.dataset.menu = '1';
     const delBtn = btn('Delete', 'act warn', async () => {
@@ -592,7 +699,7 @@
         toast(`Restored ${p.id}`);
       });
     });
-    acts.append(renameBtn, pinBtn, crateBtn, delBtn);
+    acts.append(...[renameBtn, pinBtn, prof !== undefined ? listBtn : null, crateBtn, delBtn].filter(Boolean));   // no profiles until the Worker has them
     const errLine = el('p', 'sheet-msg');
     parts.push(acts, errLine);
 
@@ -604,7 +711,7 @@
   // The playlist fields a Worker reply can change
   const pick = d => {
     const out = {};
-    for (const key of ['labels', 'typed', 'items', 'notes', 'pinned', 'crate', 'renamesLeft', 'updated', 'created']) if (d[key] !== undefined) out[key] = d[key];
+    for (const key of ['labels', 'typed', 'items', 'notes', 'pinned', 'crate', 'listed', 'renamesLeft', 'updated', 'created']) if (d[key] !== undefined) out[key] = d[key];
     return out;
   };
 
@@ -785,6 +892,348 @@
     const k = mainKind(p);
     toast(`Added to ${p.id}${k ? ' ' + named(p, k) : ''}`);
     render();
+  }
+
+  // ---- Profiles ---------------------------------------------------------------------------------
+  // spotiky.com/@name: a handle, a name, a short bio and the playlists you pick (pinned ones first),
+  // private until you make it public. Its picture is a record whose label carries your initial.
+  const profileUrl = handle => `${SITE_BASE}/@${handle}`;
+  const canShare = () => typeof navigator.share === 'function';
+  const monthYear = at => { try { return at ? new Date(at).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : ''; } catch (e) { return ''; } };
+  function firstChar(s) {
+    s = String(s || '').trim();
+    if (!s) return '';
+    try { if (window.Intl && Intl.Segmenter) return [...new Intl.Segmenter().segment(s)][0].segment.toUpperCase(); } catch (e) {}
+    return [...s][0].toUpperCase();
+  }
+
+  // The label's colors come from when the profile was made, so they stay when the handle changes
+  function disc(handle, name, size, made) {
+    const d = el('div', 'pf-disc' + (handle ? '' : ' blank'), null, { 'aria-hidden': 'true' });
+    if (size) d.style.setProperty('--size', size + 'px');
+    const lbl = el('span', 'lbl', firstChar(name) || firstChar(handle) || '@');
+    if (handle) {
+      const [, label, on] = INKS[hashOf(made || handle) % INKS.length];
+      lbl.style.setProperty('--label', label);
+      lbl.style.setProperty('--on', on);
+    }
+    d.append(lbl);
+    return d;
+  }
+
+  function shareProfile(handle, name) {
+    const url = profileUrl(handle);
+    navigator.share({ title: `${name || '@' + handle} on Spotiky`, url }).catch(() => {});
+  }
+
+  function copyProfileLink(handle, isPublic) {
+    writeLink(profileUrl(handle)).then(ok => toast(!ok ? "Couldn't copy. Open your profile and copy the address instead."
+      : isPublic ? 'Link copied' : 'Link copied. Only you can open it until your profile is public.'));
+  }
+
+  // On top of /account: make your profile, or your link with what you can do with it
+  function profileCard() {
+    if (prof === undefined) return null;   // the Worker doesn't have profiles yet, or they didn't load
+    const card = el('section', 'pf-card', null, { 'aria-label': 'Your profile' });
+    const text = el('div');
+    const acts = el('div', 'pf-acts');
+    if (!prof) {
+      text.append(el('h2', null, 'Your profile'),
+        el('p', null, 'Get a link like spotiky.com/@yourname that shows the playlists you pick. It stays private until you make it public.'));
+      acts.append(btn('Make your profile', 'act go', openProfileEditor));
+      card.append(disc('', '', 56), text, acts);
+      return card;
+    }
+    const title = el('h2', null, prof.name || '@' + prof.handle);
+    title.append(el('span', 'pf-state ' + (prof.public ? 'on' : 'off'), prof.public ? 'Public' : 'Private'));
+    text.append(title, el('div', 'pf-at', (prof.name ? `@${prof.handle}, ` : '') + `${count(prof.listed, 'playlist', 'playlists')} on it`));
+    if (!prof.public) text.append(el('p', null, 'Only you can see it. Turn on Public profile in Edit profile to share it.'));
+    acts.append(el('code', null, profileUrl(prof.handle).replace('https://', '')), btn('Copy link', 'act', () => copyProfileLink(prof.handle, prof.public)));
+    if (canShare()) acts.append(btn('Share', 'act', () => shareProfile(prof.handle, prof.name)));
+    acts.append(link('View', 'act', '/@' + prof.handle), btn('Edit profile', 'act go', openProfileEditor));
+    card.append(disc(prof.handle, prof.name, 56, prof.created), text, acts);
+    return card;
+  }
+
+  function openProfileEditor() {
+    if (!lib || prof === undefined) return;
+    closeMenus();
+    const { sheet, close } = overlay('Your profile');
+    const was = prof || { handle: '', name: '', bio: '', public: false, showCodes: false };
+    const form = el('form', 'pf-form');
+    form.noValidate = true;
+    form.append(el('h2', null, prof ? 'Edit your profile' : 'Make your profile'),
+      el('p', 'ed-intro', 'Your link, how your name shows, and which playlists are on it.'));
+
+    // The handle, checked as you type
+    const wrap = el('div', 'pf-handle');
+    const handle = el('input', 'tx', null, { id: 'pfHandle', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false',
+      maxlength: String(profRules.handleMax + 1), 'aria-describedby': 'pfHandleNote' });
+    handle.value = was.handle;
+    wrap.append(el('span', null, 'spotiky.com/@'), handle);
+    const note = el('p', 'pf-note', null, { id: 'pfHandleNote', 'aria-live': 'polite' });
+    form.append(el('label', 'fl', 'Handle', { for: 'pfHandle' }), wrap, note);
+    const setNote = (text, cls) => { note.textContent = text; note.className = 'pf-note' + (cls ? ' ' + cls : ''); };
+    const rulesNote = `${profRules.handleMin} to ${profRules.handleMax} lowercase letters, numbers, dots or underscores.`;
+    let checkTimer = null, checkSeq = 0;
+    function onHandle() {
+      const v = handle.value.replace(/^@+/, '').toLowerCase();
+      if (v !== handle.value) {
+        const pos = Math.max(0, (handle.selectionStart || 0) - (handle.value.length - v.length));
+        handle.value = v;
+        try { handle.setSelectionRange(pos, pos); } catch (e) {}
+      }
+      clearTimeout(checkTimer);
+      const seq = ++checkSeq;
+      if (!v) return setNote(rulesNote);
+      if (prof && v === prof.handle) return setNote('This is your handle.', 'ok');
+      if (prof && prof.handleChangesLeft <= 0) return setNote(`You've changed your handle ${profRules.changesPerDay} times today. Try again tomorrow.`, 'bad');
+      setNote('Checking…');
+      checkTimer = setTimeout(async () => {
+        const { ok, status, data } = await getWorker('/profile/check?handle=' + encodeURIComponent(v));
+        if (seq !== checkSeq) return;   // typed more since
+        if (!ok) return setNote(status === 0 ? "Couldn't check it. Check your connection." : data.error || "Couldn't check that handle.", 'bad');
+        if (data.error) return setNote(data.error, 'bad');
+        const moving = prof ? ` Your old link will lead here for ${profRules.holdDays} days.` : '';
+        setNote(data.free ? `spotiky.com/@${data.handle} is free.${moving}` : 'That handle is taken. Try another.', data.free ? 'ok' : 'bad');
+      }, 350);
+    }
+    handle.addEventListener('input', onHandle);
+    if (prof) setNote('This is your handle.', 'ok'); else setNote(rulesNote);
+
+    // Name and bio, with how much room is left
+    const field = (label, id, max, value, placeholder, multi) => {
+      const lbl = el('label', 'fl', label, { for: id });
+      const left = el('span');
+      lbl.append(left);
+      const input = multi ? el('textarea', null, null, { id, rows: '3', maxlength: String(max * 2), placeholder })
+        : el('input', 'tx', null, { id, maxlength: String(max * 2), autocomplete: 'off', placeholder });
+      input.value = value || '';
+      const err = el('p', 'pf-note pf-err', null, { 'aria-live': 'polite' });
+      const room = () => {
+        const n = [...input.value].length;
+        left.textContent = `${n}/${max}`;
+        left.style.color = n > max ? '#f15e6c' : '';
+      };
+      input.addEventListener('input', () => { room(); err.textContent = ''; err.className = 'pf-note pf-err'; });
+      room();
+      form.append(lbl, input, err);
+      return { input, err };
+    };
+    const name = field('Name', 'pfName', profRules.nameMax, was.name, 'How your name shows');
+    const bio = field('Bio', 'pfBio', profRules.bioMax, was.bio, 'A line about what you listen to', true);
+
+    const toggle = (title, sub, on) => {
+      const l = el('label', 'pf-switch');
+      const box = el('input', 'toggle', null, { type: 'checkbox', role: 'switch' });
+      box.checked = !!on;
+      l.append(el('strong', null, title), box, el('small', null, sub));
+      form.append(l);
+      return box;
+    };
+    const pub = toggle('Public profile', 'Anyone with the link sees your name, bio and the playlists you pick. Off: only you can see it.', was.public);
+    const codes = toggle('Show the codes I named', 'The song codes you named, with their songs.', was.showCodes);
+
+    // Which playlists are on it
+    const chosen = new Map(lib.playlists.map(p => [p.id, !!p.listed]));
+    const head = el('div', 'pf-lists-head');
+    const shown = el('span', 'count');
+    const tally = () => { shown.textContent = ` ${[...chosen.values()].filter(Boolean).length} of ${lib.playlists.length}`; };
+    const h3 = el('h3', null, 'Playlists on it');
+    h3.append(shown);
+    head.append(h3);
+    form.append(head);
+    if (lib.playlists.length) {
+      const boxes = [];
+      const all = on => { for (const [p, cb] of boxes) { cb.checked = on; chosen.set(p.id, on); } tally(); };
+      const quick = el('div', 'row2');
+      quick.append(btn('All', null, () => all(true)), btn('None', null, () => all(false)));
+      head.append(quick);
+      const ul = el('ul', 'pf-lists', null, { 'aria-label': 'Playlists on your profile' });
+      const order = lib.playlists.slice().sort((x, y) => (Number(!!y.pinned) - Number(!!x.pinned)) || String(y.updated).localeCompare(String(x.updated)));
+      for (const p of order) {
+        const k = mainKind(p);
+        const cb = el('input', null, null, { type: 'checkbox' });
+        cb.checked = chosen.get(p.id);
+        cb.addEventListener('change', () => { chosen.set(p.id, cb.checked); tally(); });
+        boxes.push([p, cb]);
+        const words = el('span');
+        words.append(el('span', k && isTyped(p, k) ? 'typed-mark' : null, k ? named(p, k) : p.id),
+          el('small', null, count(songsIn(p), 'song', 'songs') + (p.pinned ? ', featured first' : '')));
+        const l = el('label');
+        l.append(sleeve(p), words, cb);
+        const li = el('li');
+        li.append(l);
+        ul.append(li);
+      }
+      form.append(ul, el('p', 'pf-lists-note', "Pinned playlists show first. The rest stay unlisted, not secret: anyone with a playlist's own link can still open it."));
+    } else {
+      form.append(el('p', 'pf-lists-note', 'No playlists yet. Make one, and it can go on your profile.'));
+    }
+    tally();
+
+    const foot = el('div', 'ed-foot');
+    const msg = el('div', 'left', null, { 'aria-live': 'polite' });
+    const btns = el('div', 'btns');
+    const saveBtn = el('button', null, prof ? 'Save' : 'Make profile', { type: 'submit' });
+    btns.append(btn('Cancel', 'secondary', close), saveBtn);
+    foot.append(msg, btns);
+    form.append(foot);
+    sheet.append(form);
+
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const h = handle.value.replace(/^@+/, '').toLowerCase();
+      if (!h) { setNote('Pick a handle first.', 'bad'); handle.focus(); return; }
+      const changes = lib.playlists.filter(p => chosen.get(p.id) !== !!p.listed).map(p => [p.id, chosen.get(p.id)]);
+      const fields = { handle: h, name: name.input.value, bio: bio.input.value, public: pub.checked, showCodes: codes.checked };
+      saveBtn.disabled = true;
+      msg.textContent = 'Saving…';
+      // a save carries up to 90 playlist changes; any more go in the saves after it
+      let res;
+      let i = 0;
+      do {
+        const part = changes.slice(i, i + 90);
+        res = await postWorker('/profile/save', { ...fields, lists: Object.fromEntries(part) });
+        if (!res.ok) break;
+        for (const [id, on] of part) { const p = lib.playlists.find(x => x.id === id); if (p) p.listed = on; }
+        i += 90;
+      } while (i < changes.length);
+      saveBtn.disabled = false;
+      const { ok, status, data } = res;
+      if (!ok) {
+        if (status === 401) {
+          close();
+          signedOutLocally();
+          return renderSignedOut('Your sign-in has ended. Sign in again to make your profile.');
+        }
+        const text = status === 0 ? "Couldn't reach Spotiky. Check your connection." : data.error || "Couldn't save it. Try again.";
+        msg.textContent = text;
+        if (data.field === 'handle') { setNote(text, 'bad'); handle.focus(); }
+        for (const [f, box] of [['name', name], ['bio', bio]]) {
+          if (data.field === f) { box.err.textContent = text; box.err.className = 'pf-note pf-err bad'; box.input.focus(); }
+        }
+        return;
+      }
+      const wasPublic = !!(prof && prof.public);
+      prof = data.profile;
+      close();
+      render();
+      toast(!prof.public ? 'Profile saved. Only you can see it.' : wasPublic ? 'Profile saved' : `Your profile is public at spotiky.com/@${prof.handle}`,
+        'View', () => { location.href = '/@' + prof.handle; });
+    });
+    setTimeout(() => (prof ? name.input : handle).focus(), 0);
+  }
+
+  // spotiky.com/@name
+  async function profile(handle) {
+    const box = root();
+    if (!box) return;
+    box.hidden = false;
+    box.replaceChildren(nav(), el('p', 'no-match', 'Opening this profile…'));
+    const { ok, status, data } = await getWorker('/profile?handle=' + encodeURIComponent(handle));
+    if (ok && data.moved) return location.replace('/@' + data.moved + location.search);   // its owner changed their handle
+    if (!ok || !data.handle) {
+      if (status === 0 || status >= 500 || status === 429) {
+        return box.replaceChildren(nav(), emptyBox("Couldn't open this profile", status === 0 ? 'Check your connection, then reload this page.' : (data.error || 'Reload this page to try again.')));
+      }
+      return box.replaceChildren(nav(), emptyBox('No profile here',
+        'Profiles stay private until their owners make them public, and a handle can change. Check the link with whoever sent it.',
+        link(session ? 'Make your profile' : 'Make your own profile', null, '/account#profile')));
+    }
+    document.title = `${data.name || '@' + data.handle} · Spotiky`;
+    if (location.pathname !== '/@' + data.handle) history.replaceState(null, '', '/@' + data.handle + location.search);   // /@Alice/ -> /@alice
+    box.replaceChildren(nav(), ...profileParts(data));
+  }
+
+  function profileParts(d) {
+    const parts = [];
+    if (d.mine && !d.public) {
+      const b = el('p', 'pf-banner', 'Only you can see this page. ');
+      b.append(link('Make your profile public', null, '/account#profile'), document.createTextNode(' to share it.'));
+      parts.push(b);
+    }
+    const head = el('header', 'pf-head');
+    const text = el('div');
+    text.append(el('h2', null, d.name || '@' + d.handle));
+    if (d.name) text.append(el('div', 'pf-at', '@' + d.handle));
+    if (d.bio) text.append(el('p', 'pf-bio', d.bio));
+    const meta = [count(d.playlists.length, 'playlist', 'playlists')];
+    if (d.showCodes && d.codes.length) meta.push(count(d.codes.length, 'code named', 'codes named'));
+    if (monthYear(d.since)) meta.push('on Spotiky since ' + monthYear(d.since));
+    text.append(el('p', 'pf-meta', meta.join(', ')));
+    const acts = el('div', 'pf-acts');
+    acts.append(btn('Copy link', 'act', () => copyProfileLink(d.handle, d.public)));
+    if (canShare()) acts.append(btn('Share', 'act', () => shareProfile(d.handle, d.name)));
+    if (d.mine) acts.append(link('Edit profile', 'act go', '/account#profile'));
+    text.append(acts);
+    head.append(disc(d.handle, d.name, 0, d.since), text);
+    parts.push(head);
+
+    const featured = d.playlists.filter(p => p.featured), rest = d.playlists.filter(p => !p.featured);
+    if (featured.length) {
+      const shelf = el('section', 'shelf', null, { 'aria-label': 'Featured' });
+      const sh = el('div', 'shelf-head');
+      sh.append(el('h2', null, 'Featured'));
+      const row = el('div', 'shelf-row');
+      for (const p of featured) row.append(publicTile(p));
+      shelf.append(sh, row);
+      parts.push(shelf);
+    }
+    if (rest.length || !featured.length) {
+      const s = el('section', 'pf-section', null, { 'aria-label': 'Playlists' });
+      s.append(el('h2', null, featured.length ? 'More playlists' : 'Playlists'));
+      if (rest.length) {
+        const grid = el('div', 'sleeves grid');
+        for (const p of rest) grid.append(publicTile(p));
+        s.append(grid);
+      } else {
+        s.append(d.mine
+          ? emptyBox('No playlists on your profile yet', 'Open a playlist in your collection and press Show on profile, or pick them in Edit profile.', link('Open your collection', null, '/account'))
+          : emptyBox('No playlists here yet', `@${d.handle} hasn't put any playlists on their profile yet.`));
+      }
+      parts.push(s);
+    }
+    if (d.showCodes && d.codes.length) {
+      const s = el('section', 'pf-section', null, { 'aria-label': 'Codes' });
+      s.append(el('h2', null, d.mine ? 'Codes you named' : `Codes @${d.handle} named`));
+      const rows = el('div', 'item-rows');
+      for (const c of d.codes) {
+        const row = el('div', 'item-row');
+        row.append(el('span', 'big ' + c.script, c.code));
+        const what = el('div', 'what');
+        const title = el('span', null, 'Song');
+        what.append(title, el('small', null, `${KIND_NAME[c.script]} code`));
+        trackName(c.track).then(n => { if (n) title.textContent = n; });
+        const acts2 = el('div', 'acts');
+        acts2.append(link('Play', 'act go', '/' + c.code), btn('Copy link', 'act', () => copied(writeLink(`${SITE_BASE}/${c.code}`))));
+        row.append(what, acts2);
+        rows.append(row);
+      }
+      s.append(rows);
+      parts.push(s);
+    }
+    if (!d.mine) {
+      const end = el('p', 'pf-end');
+      end.append(link('Make your own profile', null, '/account#profile'), document.createTextNode(' for the playlists you make.'));
+      parts.push(end);
+    }
+    return parts;
+  }
+
+  // A playlist on someone's profile: its sleeve, opening the playlist
+  function publicTile(p) {
+    const k = mainKind(p);
+    const t = link(null, 'tile', playlistPathFor(p));
+    t.setAttribute('aria-label', `${k ? p.labels[k].code : p.id}, ${count(songsIn(p), 'song', 'songs')}`);
+    const cap = el('span', 'cap');
+    cap.append(el('span', k && isTyped(p, k) ? 'typed-mark' : null, k ? named(p, k) : p.id));
+    const sub = el('span', 'sub');
+    sub.append(el('span', null, count(songsIn(p), 'song', 'songs')));
+    const words = el('span');
+    words.append(cap, sub);
+    t.append(sleeve({ ...p, pinned: false }), words);
+    return t;
   }
 
   // ---- The label editor ----------------------------------------------------------------------
@@ -1045,5 +1494,5 @@
     draw(KINDS.find(k => !outOfRenames));
   }
 
-  window.SpotikyCollection = { start, openLabelEditor, render: () => render() };
+  window.SpotikyCollection = { start, openLabelEditor, render: () => render(), profile };
 })();
