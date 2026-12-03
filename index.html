@@ -700,6 +700,18 @@
       }, 900);
     }
 
+    // Your profile can show the last song or clip you played here, when you switch that on in
+    // /account. Signed out, or once the Worker says it isn't on, nothing is sent.
+    const LISTEN_KEY = 'spotiky-listening';
+    function noteListen(c, durMs) {
+      if (!session || !c || !c.id) return;
+      let flag = null;
+      try { flag = localStorage.getItem(LISTEN_KEY); } catch (e) {}
+      if (flag === '0') return;
+      postWorker('/me/listened', { track: c.id, start: c.start || 0, end: c.end != null ? c.end : null, length: durMs ? Math.round(durMs / 1000) : null })
+        .then(({ ok, data }) => { if (ok && data.kept === false) try { localStorage.setItem(LISTEN_KEY, '0'); } catch (e) {} });
+    }
+
     function finishClip() {
       const c = clip;
       if (!c || c.done) return;
@@ -761,6 +773,7 @@
 
       if (playing && !c.started) {
         c.started = true;
+        noteListen(c, dur);
         if (looksLikePreview(dur, c.start)) c.preview = true;   // logged out: only a short preview plays
         else if (c.playlist) {
           pl.everPlayed = true;
