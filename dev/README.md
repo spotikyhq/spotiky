@@ -29,7 +29,7 @@ Worker (Node 22+, no installs; a stand-in D1 database runs the real SQL). The te
 of the template, without the `/audio` route:
 
     python3 -I dev/codedata/build_worker.py dev/tests/worker/worker.mjs
-    cd dev/tests/worker && for t in test test_ids test_share test_accounts test_collection test_previews test_profiles test_spotify; do node $t.mjs; done
+    cd dev/tests/worker && for t in test test_ids test_share test_accounts test_collection test_previews test_profiles test_spotify test_spotify_proof; do node $t.mjs; done
 
 Browser (Playwright and Chrome):
 
@@ -61,8 +61,11 @@ Setup script (a stand-in Wrangler and Chrome):
   already done). Or connect Workers Builds once with `node setup.mjs --connect --chrome-profile spotiky`,
   and every push that changes `preview-worker.js` or `wrangler.jsonc` deploys it.
 - Secrets (`PEPPER`, `RESEND_API_KEY`) live only in Cloudflare. Never commit them.
-- Linking Spotify accounts on profiles is off until `SPOTIFY_LINK_ID` is set (Cloudflare → the
-  Worker → Settings → Variables and Secrets; add it as a secret so deploys keep it). Its value is
-  the Spotify app's Client ID. In that app's settings on developer.spotify.com, add the Redirect URI
-  `https://spotiky.com/spotify/callback`. While the app is in Development Mode its owner needs
-  Spotify Premium, and only the people added under User Management (5 at most) can link.
+- Anyone can link their Spotify account to their profile with no setup: Spotiky gives them a code
+  to name one of their public playlists with, and the playlist's public page says whose account
+  it is. Showing what someone is playing on Spotify also needs Spotify sign-in, which is off until
+  `SPOTIFY_LINK_ID` is set (Cloudflare → the Worker → Settings → Variables and Secrets; add it as a
+  secret so deploys keep it). Its value is the Spotify app's Client ID. In that app's settings on
+  developer.spotify.com, add the Redirect URI `https://spotiky.com/spotify/callback`. While the app
+  is in Development Mode its owner needs Spotify Premium, and only the people added under User
+  Management (5 at most) can sign in.

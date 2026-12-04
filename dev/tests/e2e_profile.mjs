@@ -42,9 +42,24 @@ const sp = { users: { alice_sp: { id: 'alice_sp', display_name: 'Alice on Spotif
   notAllowed: new Set(['stranger']), codes: new Map(), access: new Map(), refresh: new Map(), playing: new Map(), n: 0 };
 const s256 = v => createHash('sha256').update(v).digest('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const jsonRes = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+// open.spotify.com's public pages, for linking by playlist: a playlist names its maker (music:creator)
+const PL = 'P'.repeat(21) + '1';
+const site = { playlists: {}, users: { alice_sp: { name: 'Alice on Spotify', image: 'https://i.scdn.co/image/ab67757000003b82aaa' } } };
 const fakesFetch = globalThis.fetch;
 globalThis.fetch = async (input, init = {}) => {
   const url = input instanceof Request ? input.url : String(input);
+  const pl = url.match(/^https:\/\/open\.spotify\.com\/playlist\/([A-Za-z0-9]{22})$/);
+  if (pl) {
+    const p = site.playlists[pl[1]];
+    return p ? new Response(`<html><head><title>${p.title} | Spotify</title><meta property="og:title" content="${p.title}"/>`
+      + `<meta name="music:creator" content="https://open.spotify.com/user/${p.creator}"/></head></html>`) : new Response('', { status: 404 });
+  }
+  const us = url.match(/^https:\/\/open\.spotify\.com\/user\/([^/?#]+)$/);
+  if (us) {
+    const u = site.users[decodeURIComponent(us[1])];
+    return u ? new Response(`<html><head><title>${u.name} on Spotify</title><meta property="og:title" content="${u.name}"/><meta property="og:image" content="${u.image}"/></head></html>`)
+      : new Response('', { status: 404 });
+  }
   if (url === 'https://accounts.spotify.com/api/token') {
     const f = new URLSearchParams(String(init.body));
     const c = f.get('grant_type') === 'authorization_code' ? sp.codes.get(f.get('code')) : null;
@@ -258,41 +273,67 @@ const listenedCalls = [];
   await acc.click('.col-sheet .sheet-close');
   check(await tileHas(acc, P3.id, /On profile/) && /3 playlists on it/.test(await text(acc, '.pf-card .pf-at')), 'its sleeve and the card count it');
 
-  console.log('\n### Linking Spotify');
+  console.log('\n### Linking Spotify with a playlist (anyone can)');
   await acc.click('.pf-card button:has-text("Edit profile")');
-  await acc.fill('#pfBio', 'Unsaved words');
   await acc.click('#pfLinkSpotify');
-  check(/Save your changes first/.test(await text(acc, '.pf-sp-box .pf-note')) && new URL(acc.url()).pathname === '/account', 'with unsaved changes, Link Spotify asks to save first (it would leave the page)');
-  await acc.click('.pf-edit >> text=Cancel');
-  await acc.click('.pf-card button:has-text("Edit profile")');
-  await Promise.all([acc.waitForURL(/spotify=linked/, { timeout: 10000 }), acc.click('#pfLinkSpotify')]);
-  check(/Spotify linked as Alice on Spotify/.test(await toastText(acc, /Spotify linked/)), 'off to Spotify and back, in the same browser: "Spotify linked as Alice on Spotify"');
-  await acc.waitForSelector('.pf-edit #pfSpotify', { timeout: 8000 });
-  check(!/spotify=/.test(acc.url()) && /on Spotify as Alice on Spotify/.test(await text(acc, '.pf-sp-box')) && !(await acc.isChecked('#pfSpotify')),
-    'it comes back to the editor, linked, with "Show my Spotify account" still off (and a clean address)');
+  await acc.waitForSelector('.pf-claim code', { timeout: 8000 });
+  const claimCode = await text(acc, '.pf-claim code');
+  check(/^spotiky-[0-9a-z]{6}$/.test(claimCode) && !(await acc.$('.col-back')) && new URL(acc.url()).pathname === '/account',
+    `Link Spotify opens the steps right in the editor, with a code to name a playlist: ${claimCode}`);
+  await acc.$eval('.pf-claim', n => n.scrollIntoView({ block: 'center' }));
+  await shot(acc, 'profile-claim-steps');
+  await acc.click('.pf-claim button:has-text("Copy")');
+  check(await acc.evaluate(() => navigator.clipboard.readText()) === claimCode, 'Copy puts the code on the clipboard');
+  site.playlists[PL] = { title: 'Late drives', creator: 'alice_sp' };
+  await acc.fill('#pfPlaylist', `https://open.spotify.com/playlist/${PL}?si=abc123`);
+  await acc.click('#pfCheckPlaylist');
+  const notYet = await acc.waitForFunction(() => /isn't named/.test(document.querySelector('.pf-sp-box .pf-note').textContent), null, { timeout: 8000 }).then(() => true, () => false);
+  check(notYet, `before the playlist is renamed, it says so: "${await text(acc, '.pf-sp-box .pf-note')}"`);
+  site.playlists[PL].title = `Late drives ${claimCode}`;
+  await acc.press('#pfPlaylist', 'Enter');
+  check(/Linked as Alice on Spotify/.test(await toastText(acc, /Linked as/)) && await acc.$('.pf-edit'), 'renamed: Enter checks it again, "Linked as Alice on Spotify", and the editor stays open (Enter there doesn\'t save the form)');
+  await acc.waitForSelector('#pfSpotify');
+  check(await acc.isChecked('#pfSpotify') && /on Spotify as Alice on Spotify/.test(await text(acc, '.pf-sp-box')) && await acc.isVisible('#pfSignInSpotify'),
+    '"Show my Spotify account" is switched on, ready to save, and sign-in is offered for what she plays on Spotify');
   await shot(acc, 'profile-editor-linked', true);
-  await acc.check('#pfSpotify');
   await acc.check(sw('pfListening'));
   await acc.click('.pf-edit button[type=submit]');
   await toastText(acc, /Profile saved/);
   check(await acc.evaluate(() => localStorage.getItem('spotiky-listening')) === '1', 'with listening on, this browser knows to send what she plays');
+  vis = await open(vctx, '/@alice');
+  await vis.waitForSelector('.pf-sp', { timeout: 8000 });
+  check(await text(vis, '.pf-sp') === 'On Spotify as Alice on Spotify' && await vis.getAttribute('.pf-sp a', 'href') === 'https://open.spotify.com/user/alice_sp' && !(await vis.$('.pf-now')),
+    `visitors see "${await text(vis, '.pf-sp')}", linked to her Spotify page`);
+
+  console.log('\n### Spotify sign-in, for what she plays there (approved accounts only)');
+  await acc.click('.pf-card button:has-text("Edit profile")');
+  await acc.fill('#pfBio', 'Unsaved words');
+  await acc.click('#pfSignInSpotify');
+  check(/Save your changes first/.test(await text(acc, '.pf-sp-box .pf-note')) && new URL(acc.url()).pathname === '/account', 'with unsaved changes, signing in asks to save first (it leaves the page)');
+  await acc.click('.pf-edit >> text=Cancel');
+  await acc.click('.pf-card button:has-text("Edit profile")');
+  await Promise.all([acc.waitForURL(/spotify=linked/, { timeout: 10000 }), acc.click('#pfSignInSpotify')]);
+  check(/Spotify linked as Alice on Spotify/.test(await toastText(acc, /Spotify linked/)), 'off to Spotify and back, in the same browser: "Spotify linked as Alice on Spotify"');
+  await acc.waitForSelector('.pf-edit #pfSpotify', { timeout: 8000 });
+  check(!/spotify=/.test(acc.url()) && await acc.isChecked('#pfSpotify') && !(await acc.$('#pfSignInSpotify')),
+    'back in the editor, signed in now (so no sign-in button), still shown, with a clean address');
+  await acc.click('.pf-edit >> text=Cancel');
   sp.playing.set('alice_sp', { is_playing: true, progress_ms: 83400, item: { id: ID1, type: 'track', name: 'Blinding Lights', artists: [{ name: 'The Weeknd' }], album: { images: [] } } });
   vis = await open(vctx, '/@alice');
   await vis.waitForSelector('.pf-now', { timeout: 8000 });
-  check(await text(vis, '.pf-sp') === 'On Spotify as Alice on Spotify' && await vis.getAttribute('.pf-sp a', 'href') === 'https://open.spotify.com/user/alice_sp',
-    `visitors see "${await text(vis, '.pf-sp')}", linked to her Spotify page`);
   const listenAlong = await vis.getAttribute('.pf-now a.act', 'href');
   check(/Listening now on Spotify/.test(await text(vis, '.pf-now .hd')) && await text(vis, '.pf-now .tt') === 'Blinding Lights' && await text(vis, '.pf-now .by') === 'The Weeknd'
     && new RegExp(`^/track/${ID1}\\$8\\d$`).test(listenAlong) && await text(vis, '.pf-now a.act') === 'Listen along',
-    `and what she's playing now, with Listen along at the same moment (${listenAlong})`);
+    `visitors see what she's playing now, with Listen along at the same moment (${listenAlong})`);
   await shot(vis, 'profile-listening-laptop');
   const cctx = await newCtx({ token: carol });
   const cp = await open(cctx, '/account');
   await cp.waitForSelector('.pf-card');
   await cp.click('.pf-card >> text=Make your profile');
-  await cp.waitForSelector('#pfLinkSpotify');
-  await Promise.all([cp.waitForURL(/spotify=not-allowed/, { timeout: 10000 }), cp.click('#pfLinkSpotify')]);
-  check(/only the accounts on its list can link/.test(await toastText(cp, /didn't allow/)), "an account Spotify hasn't approved for the app comes back with a plain reason");
+  await cp.click('#pfLinkSpotify');
+  await cp.waitForSelector('.pf-claim');
+  await Promise.all([cp.waitForURL(/spotify=not-allowed/, { timeout: 10000 }), cp.click('.pf-claim button:has-text("Sign in with Spotify instead")')]);
+  check(/only the accounts on its list can link/.test(await toastText(cp, /didn't allow/)), "sign-in for an account Spotify hasn't approved comes back with a plain reason");
 
   console.log('\n### Listening on Spotiky');
   await post('/profile/save', { handle: 'bobby', name: 'Bob', public: true, showListening: true }, env, { token: bob });
