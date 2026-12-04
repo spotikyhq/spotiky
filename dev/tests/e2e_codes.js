@@ -59,6 +59,9 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
         if (workerDown) return route.fulfill({ status: 500, contentType: 'application/json', headers: cors, body: '{"error":"boom"}' });
         return route.fulfill({ contentType: 'application/json', headers: cors, body: JSON.stringify(Object.fromEntries(codes.map(c => [c, KV[c] || null]))) });
       }
+      if (url.pathname === '/spotify/list') {
+        return route.fulfill({ status: 404, contentType: 'application/json', headers: cors, body: JSON.stringify({ error: "Spotify doesn't show this playlist. Is it public?" }) });
+      }
       if (url.pathname === '/playlist') {
         const pl = PLAYLISTS[url.searchParams.get('id')];
         return route.fulfill({ status: pl ? 200 : 404, contentType: 'application/json', headers: cors, body: JSON.stringify(pl || { error: 'No playlist has this link' }) });
@@ -238,7 +241,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   ]) {
     const page = await open(p); await wait(600);
     const info = await page.$eval('#rows .row:first-child', r => r.meta ? `${r.meta.name} · ${rangeLabel(r.item)}` : r.querySelector('.info').textContent);
-    const notice = await page.isVisible('#spotifyPlaylistNotice');
+    const notice = await page.isVisible('#sourceHead');
     check(info === want && !notice, `${label}: "${info}"`);
     await page.close();
   }
@@ -291,8 +294,8 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     rows = await page.$$eval('#rows .row', rs => rs.map(r => r.meta ? `${r.meta.name} · ${rangeLabel(r.item)}` : r.querySelector('.info').textContent));
     check(rows.slice(4).join(' | ') === 'Blinding Lights · whole song | Dreams · whole song | ', `…and when a keyboard inserts a playlist link without pasting: ${rows.slice(4).join(' | ')}`);
     await setSong(page, '#rows .row:last-child input.song', `https://open.spotiky.com/playlist/${'P'.repeat(22)}`);
-    await wait(200);
-    check((await page.textContent('#rows .row:last-child .info')).startsWith("That's a Spotify playlist link"), 'a Spotify playlist with f→k swapped still says playlists come later');
+    await wait(400);
+    check((await page.textContent('#rows .row:last-child .info')).startsWith("Spotify doesn't show this playlist"), 'a Spotify playlist with f→k swapped opens it too (this one says why it can’t)');
     await page.close();
   }
 

@@ -1,0 +1,298 @@
+{
+ "about": "Spotify's own chart playlists: Top 50 (updated daily) and Top Songs (weekly). Viral Hits is picked by Spotify's editors.",
+ "checked": "December 4, 2026",
+ "world": {
+  "top50": "37i9dQZEVXbMDoHDwVN2tF",
+  "weekly": "37i9dQZEVXbNG2KDcFcKOF",
+  "viral": "37i9dQZF1DX2L0iB23Enbq"
+ },
+ "countries": [
+  {
+   "name": "Argentina",
+   "top50": "37i9dQZEVXbMMy2roB9myp",
+   "weekly": "37i9dQZEVXbKPTKrnFPD0G"
+  },
+  {
+   "name": "Australia",
+   "top50": "37i9dQZEVXbJPcfkRz0wJ0",
+   "weekly": "37i9dQZEVXbK4fwx2r07XW"
+  },
+  {
+   "name": "Austria",
+   "top50": "37i9dQZEVXbKNHh6NIXu36",
+   "weekly": "37i9dQZEVXbM1EaZ0igDlz"
+  },
+  {
+   "name": "Belarus",
+   "top50": "37i9dQZEVXbIYfjSLbWr4V",
+   "weekly": "37i9dQZEVXbLRLeF2cVSaP"
+  },
+  {
+   "name": "Belgium",
+   "top50": "37i9dQZEVXbJNSeeHswcKB",
+   "weekly": "37i9dQZEVXbND4ZYa46PaA"
+  },
+  {
+   "name": "Bolivia",
+   "top50": "37i9dQZEVXbJqfMFK4d691",
+   "weekly": "37i9dQZEVXbJgjCMawPquO"
+  },
+  {
+   "name": "Brazil",
+   "top50": "37i9dQZEVXbMXbN3EUUhlg",
+   "weekly": "37i9dQZEVXbKzoK95AbRy9"
+  },
+  {
+   "name": "Bulgaria",
+   "top50": "37i9dQZEVXbNfM2w2mq1B8",
+   "weekly": "37i9dQZEVXbJQbYjwxrhPm"
+  },
+  {
+   "name": "Canada",
+   "top50": "37i9dQZEVXbKj23U1GF4IR",
+   "weekly": "37i9dQZEVXbMda2apknTqH"
+  },
+  {
+   "name": "Chile",
+   "top50": "37i9dQZEVXbL0GavIqMTeb",
+   "weekly": "37i9dQZEVXbLJ0paT1JkgZ"
+  },
+  {
+   "name": "Colombia",
+   "top50": "37i9dQZEVXbOa2lmxNORXQ",
+   "weekly": "37i9dQZEVXbL1Fl8vdBUba"
+  },
+  {
+   "name": "Costa Rica",
+   "top50": "37i9dQZEVXbMZAjGMynsQX"
+  },
+  {
+   "name": "Czech Republic",
+   "top50": "37i9dQZEVXbIP3c3fqVrJY"
+  },
+  {
+   "name": "Denmark",
+   "top50": "37i9dQZEVXbL3J0k32lWnN"
+  },
+  {
+   "name": "Dominican Republic",
+   "top50": "37i9dQZEVXbKAbrMR8uuf7"
+  },
+  {
+   "name": "Ecuador",
+   "top50": "37i9dQZEVXbJlM6nvL1nD1"
+  },
+  {
+   "name": "Egypt",
+   "top50": "37i9dQZEVXbLn7RQmT5Xv2"
+  },
+  {
+   "name": "El Salvador",
+   "top50": "37i9dQZEVXbLxoIml4MYkT"
+  },
+  {
+   "name": "Estonia",
+   "top50": "37i9dQZEVXbLesry2Qw2xS"
+  },
+  {
+   "name": "Finland",
+   "top50": "37i9dQZEVXbMxcczTSoGwZ"
+  },
+  {
+   "name": "France",
+   "top50": "37i9dQZEVXbIPWwFssbupI"
+  },
+  {
+   "name": "Germany",
+   "top50": "37i9dQZEVXbJiZcmkrIHGU"
+  },
+  {
+   "name": "Greece",
+   "top50": "37i9dQZEVXbJqdarpmTJDL"
+  },
+  {
+   "name": "Guatemala",
+   "top50": "37i9dQZEVXbLy5tBFyQvd4"
+  },
+  {
+   "name": "Honduras",
+   "top50": "37i9dQZEVXbJp9wcIM9Eo5"
+  },
+  {
+   "name": "Hong Kong",
+   "top50": "37i9dQZEVXbLwpL8TjsxOG"
+  },
+  {
+   "name": "Hungary",
+   "top50": "37i9dQZEVXbNHwMxAkvmF8"
+  },
+  {
+   "name": "Iceland",
+   "top50": "37i9dQZEVXbKMzVsSGQ49S"
+  },
+  {
+   "name": "India",
+   "top50": "37i9dQZEVXbLZ52XmnySJg"
+  },
+  {
+   "name": "Indonesia",
+   "top50": "37i9dQZEVXbObFQZ3JLcXt"
+  },
+  {
+   "name": "Ireland",
+   "top50": "37i9dQZEVXbKM896FDX8L1"
+  },
+  {
+   "name": "Israel",
+   "top50": "37i9dQZEVXbJ6IpvItkve3"
+  },
+  {
+   "name": "Italy",
+   "top50": "37i9dQZEVXbIQnj7RRhdSX"
+  },
+  {
+   "name": "Japan",
+   "top50": "37i9dQZEVXbKXQ4mDTEBXq"
+  },
+  {
+   "name": "Latvia",
+   "top50": "37i9dQZEVXbJWuzDrTxbKS"
+  },
+  {
+   "name": "Lithuania",
+   "top50": "37i9dQZEVXbMx56Rdq5lwc"
+  },
+  {
+   "name": "Luxembourg",
+   "top50": "37i9dQZEVXbKGcyg6TFGx6"
+  },
+  {
+   "name": "Malaysia",
+   "top50": "37i9dQZEVXbJlfUljuZExa"
+  },
+  {
+   "name": "Mexico",
+   "top50": "37i9dQZEVXbO3qyFxbkOE1"
+  },
+  {
+   "name": "Morocco",
+   "top50": "37i9dQZEVXbJU9eQpX8gPT"
+  },
+  {
+   "name": "Netherlands",
+   "top50": "37i9dQZEVXbKCF6dqVpDkS",
+   "weekly": "37i9dQZEVXbK4BFAukDzj3"
+  },
+  {
+   "name": "New Zealand",
+   "top50": "37i9dQZEVXbM8SIrkERIYl"
+  },
+  {
+   "name": "Nicaragua",
+   "top50": "37i9dQZEVXbISk8kxnzfCq"
+  },
+  {
+   "name": "Norway",
+   "top50": "37i9dQZEVXbJvfa0Yxg7E7"
+  },
+  {
+   "name": "Panama",
+   "top50": "37i9dQZEVXbKypXHVwk1f0"
+  },
+  {
+   "name": "Paraguay",
+   "top50": "37i9dQZEVXbNOUPGj7tW6T"
+  },
+  {
+   "name": "Peru",
+   "top50": "37i9dQZEVXbJfdy5b0KP7W"
+  },
+  {
+   "name": "Philippines",
+   "top50": "37i9dQZEVXbNBz9cRCSFkY"
+  },
+  {
+   "name": "Poland",
+   "top50": "37i9dQZEVXbN6itCcaL3Tt"
+  },
+  {
+   "name": "Portugal",
+   "top50": "37i9dQZEVXbKyJS56d1pgi"
+  },
+  {
+   "name": "Romania",
+   "top50": "37i9dQZEVXbNZbJ6TZelCq"
+  },
+  {
+   "name": "Saudi Arabia",
+   "top50": "37i9dQZEVXbLrQBcXqUtaC"
+  },
+  {
+   "name": "Singapore",
+   "top50": "37i9dQZEVXbK4gjvS1FjPY"
+  },
+  {
+   "name": "Slovakia",
+   "top50": "37i9dQZEVXbKIVTPX9a2Sb"
+  },
+  {
+   "name": "South Africa",
+   "top50": "37i9dQZEVXbMH2jvi6jvjk"
+  },
+  {
+   "name": "South Korea",
+   "top50": "37i9dQZEVXbNxXF4SkHj9F"
+  },
+  {
+   "name": "Spain",
+   "top50": "37i9dQZEVXbNFJfN1Vw8d9"
+  },
+  {
+   "name": "Sweden",
+   "top50": "37i9dQZEVXbLoATJ81JYXz"
+  },
+  {
+   "name": "Switzerland",
+   "top50": "37i9dQZEVXbJiyhoAPEfMK"
+  },
+  {
+   "name": "Taiwan",
+   "top50": "37i9dQZEVXbMnZEatlMSiu",
+   "weekly": "37i9dQZEVXbMVY2FDHm6NN"
+  },
+  {
+   "name": "Thailand",
+   "top50": "37i9dQZEVXbMnz8KIWsvf9"
+  },
+  {
+   "name": "Turkey",
+   "top50": "37i9dQZEVXbIVYVBNw9D5K"
+  },
+  {
+   "name": "Ukraine",
+   "top50": "37i9dQZEVXbKkidEfWYRuD"
+  },
+  {
+   "name": "United Arab Emirates",
+   "top50": "37i9dQZEVXbM4UZuIrvHvA"
+  },
+  {
+   "name": "United Kingdom",
+   "top50": "37i9dQZEVXbLnolsZ8PSNw",
+   "weekly": "37i9dQZEVXbMwmF30ppw50"
+  },
+  {
+   "name": "United States",
+   "top50": "37i9dQZEVXbLRQDuF5jeBp",
+   "weekly": "37i9dQZEVXbLp5XoPON0wI"
+  },
+  {
+   "name": "Uruguay",
+   "top50": "37i9dQZEVXbMJJi3wgRbAy"
+  },
+  {
+   "name": "Vietnam",
+   "top50": "37i9dQZEVXbLdGSmz6xilI"
+  }
+ ]
+}
