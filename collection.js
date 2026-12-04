@@ -231,6 +231,17 @@
   .pf-switch small { grid-column: 1; color: #8a8a8a; font-size: 0.78rem; line-height: 1.35; }
   .pf-switch input, .pf-switch > button { grid-column: 2; grid-row: 1 / span 2; }
   .pf-sp-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: -2px 0 10px; }
+  .pf-claim { margin: 12px 0 10px; padding: 14px 16px; border-radius: 12px; background: #121212; font-size: 0.87rem; color: #ddd; }
+  .pf-claim > strong { display: block; color: #fff; margin-bottom: 8px; }
+  .pf-claim ol { margin: 0; padding-left: 20px; }
+  .pf-claim li { margin: 0 0 12px; line-height: 1.5; }
+  .pf-claim code { padding: 2px 7px; border-radius: 5px; background: #2c2c2c; color: #fff; font-size: 0.95rem; user-select: all; }
+  .pf-claim-row { display: flex; align-items: stretch; gap: 6px; margin-top: 8px; }
+  .pf-claim-row input { margin: 0; padding: 9px 12px; }
+  .pf-claim .act { padding: 6px 11px; font-size: 0.8rem; vertical-align: 1px; }
+  .pf-claim-row .act { flex: none; padding: 0 16px; font-size: 0.85rem; }
+  .pf-claim p { margin: 0 0 10px; color: #8a8a8a; font-size: 0.78rem; }
+  .pf-claim .row2 { display: flex; flex-wrap: wrap; gap: 8px; }
   .pf-sp-acts .act { padding: 5px 10px; font-size: 0.8rem; }
   input.toggle { appearance: none; -webkit-appearance: none; position: relative; width: 42px; height: 24px; margin: 0; padding: 0; border-radius: 99px; background: #3a3a3a; cursor: pointer; transition: background 0.15s; }
   input.toggle::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
@@ -981,7 +992,8 @@
   }
 
   let spotifyLink = null;      // your linked Spotify account: { name, url, image, relink }
-  let spotifyLinking = false;  // whether this site can link Spotify accounts at all
+  let spotifyProof = false;    // whether anyone can link Spotify by naming a playlist with a code
+  let spotifyLinking = false;  // whether Spotify sign-in is set up too (it can also show what's playing there)
   let editorNode = null;       // the editor while it's open on /account, kept as the page redraws
   // Tells the player page (index.html) whether to send what you play here
   const setListenFlag = on => { try { localStorage.setItem('spotiky-listening', on ? '1' : '0'); } catch (e) {} };
@@ -990,6 +1002,7 @@
   function takeMine(data) {
     prof = data && 'profile' in data ? data.profile : undefined;
     spotifyLink = (data && data.spotify) || null;
+    spotifyProof = !!(data && data.spotifyProof);
     spotifyLinking = !!(data && data.spotifyLinking);
     if (data && data.rules) profRules = data.rules;
     if (prof !== undefined) setListenFlag(prof && prof.showListening);
@@ -1135,25 +1148,87 @@
     const spBox = el('div', 'pf-sp-box');
     const spNote = el('p', 'pf-note pf-err', null, { 'aria-live': 'polite' });
     const spSay = text => { spNote.textContent = text; spNote.className = 'pf-note pf-err bad'; };
+    let claim = null;          // { code, minutes } while proving an account with a playlist
+    let justLinked = false;    // linked a moment ago: "Show my Spotify account" starts on
     function drawSpotify() {
       spToggle = null;
       if (!spotifyLink) {
-        if (!spotifyLinking) return spBox.replaceChildren();   // this site can't link Spotify yet
+        if (!spotifyProof && !spotifyLinking) return spBox.replaceChildren();   // this site can't link Spotify yet
+        if (claim) return spBox.replaceChildren(claimSteps(), spNote);
         const row = el('div', 'pf-switch');
-        row.append(el('strong', null, 'Spotify'), btn('Link Spotify', 'act', linkNow, { id: 'pfLinkSpotify' }),
-          el('small', null, "Show your Spotify account here, and what you're playing on it. While Spotiky's Spotify app is in testing, only accounts on its list can link."));
+        row.append(el('strong', null, 'Spotify'), btn('Link Spotify', 'act', spotifyProof ? startProof : linkNow, { id: 'pfLinkSpotify' }),
+          el('small', null, 'Show your Spotify account on your profile, as "On Spotify as …". It takes a minute: you show it\'s yours with a playlist.'));
         return spBox.replaceChildren(row, spNote);
       }
       const l = el('label', 'pf-switch');
       spToggle = el('input', 'toggle', null, { type: 'checkbox', role: 'switch', id: 'pfSpotify' });
-      spToggle.checked = !!was.showSpotify;
+      spToggle.checked = justLinked || !!was.showSpotify;
       l.append(el('strong', null, 'Show my Spotify account'), spToggle, el('small', null, spotifyLink.relink
-        ? `Linked as ${spotifyLink.name}, but Spotify ended the sign-in (it lasts 6 months). Link again to show what you're playing there.`
+        ? `Linked as ${spotifyLink.name}, but Spotify ended the sign-in (it lasts 6 months). Sign in again to show what you're playing there.`
         : `Your profile says "on Spotify as ${spotifyLink.name}", with a link to your Spotify page.`));
       const acts = el('div', 'pf-sp-acts');
-      if (spotifyLink.relink) acts.append(btn('Link again', 'act', linkNow));
+      // What's playing on Spotify needs Spotify sign-in, which Spotify allows for a few accounts only
+      if (spotifyLinking && (spotifyLink.relink || spotifyLink.via === 'playlist')) {
+        acts.append(btn(spotifyLink.relink ? 'Sign in again' : 'Show what I play on Spotify', 'act', linkNow, { id: 'pfSignInSpotify' }));
+      }
       acts.append(btn('Unlink Spotify', 'act', unlinkNow));
       spBox.replaceChildren(l, acts, spNote);
+    }
+    async function startProof(e) {
+      const b = e.currentTarget;
+      b.disabled = true;
+      spNote.textContent = '';
+      const { ok, status, data } = await postWorker('/spotify/claim', {});
+      b.disabled = false;
+      if (!ok || !data.code) return spSay(status === 0 ? "Couldn't reach Spotiky. Check your connection." : data.error || "Couldn't start linking. Try again.");
+      claim = data;
+      drawSpotify();
+      spBox.querySelector('.pf-claim').scrollIntoView({ block: 'nearest' });
+    }
+    function claimSteps() {
+      const box = el('div', 'pf-claim', null, { role: 'group', 'aria-label': 'Link your Spotify account' });
+      box.append(el('strong', null, 'Link your Spotify account'));
+      const ol = el('ol');
+      const one = el('li', null, 'In Spotify, make a playlist (it can be empty) and name it ');
+      one.append(el('code', null, claim.code), document.createTextNode(' '),
+        btn('Copy', 'act', () => navigator.clipboard.writeText(claim.code).then(() => toast('Code copied'), () => toast("Couldn't copy it. Select the code and copy it."))),
+        document.createTextNode(' Keep the playlist public.'));
+      const two = el('li', null, "Copy the playlist's link (Share, then Copy link to playlist) and paste it here:");
+      const row = el('div', 'pf-claim-row');
+      const input = el('input', null, null, { id: 'pfPlaylist', type: 'url', inputmode: 'url', autocomplete: 'off', spellcheck: 'false',
+        placeholder: 'https://open.spotify.com/playlist/…', 'aria-label': "The playlist's link" });
+      const go = btn('Check', 'act go', checkProof, { id: 'pfCheckPlaylist' });
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go.click(); } });   // not the whole form
+      row.append(input, go);
+      two.append(row);
+      ol.append(one, two);
+      box.append(ol, el('p', null, `Once it's linked you can rename or delete the playlist. The code works for ${claim.minutes} minutes.`));
+      const foot = el('div', 'row2');
+      foot.append(btn('Cancel', 'act', () => { claim = null; spNote.textContent = ''; drawSpotify(); }));
+      if (spotifyLinking) foot.append(btn('Sign in with Spotify instead', 'act', linkNow));
+      box.append(foot);
+      return box;
+    }
+    async function checkProof(e) {
+      const b = e.currentTarget;
+      const input = spBox.querySelector('#pfPlaylist');
+      if (!input.value.trim()) return spSay("Paste the playlist's link first.");
+      b.disabled = true;
+      spNote.textContent = 'Checking the playlist…';
+      spNote.className = 'pf-note pf-err';
+      const { ok, status, data } = await postWorker('/spotify/claim/check', { playlist: input.value.trim() });
+      b.disabled = false;
+      if (!ok) {
+        const text = status === 0 ? "Couldn't reach Spotiky. Check your connection." : data.error || "Couldn't check that playlist. Try again.";
+        if (data.expired) { claim = null; drawSpotify(); }   // a new code is one click away
+        return spSay(text);
+      }
+      claim = null;
+      spotifyLink = data.spotify;
+      justLinked = true;
+      spNote.textContent = '';
+      drawSpotify();
+      toast(`Linked as ${spotifyLink.name}. Save to show it on your profile.`);
     }
     async function linkNow(e) {
       const b = e.currentTarget;
@@ -1177,16 +1252,20 @@
       b.disabled = true;
       const { ok, data } = await postWorker('/spotify/unlink', {});
       if (!ok) { b.disabled = false; return spSay(data.error || "Couldn't unlink it. Try again."); }
+      const signedIn = spotifyLink && spotifyLink.via !== 'playlist';
       spotifyLink = null;
+      justLinked = false;
       drawSpotify();
       if (wasClean) clean = snapshot();
+      if (!signedIn) return toast('Spotify unlinked');
       toast("Spotify unlinked. To take Spotiky off your Spotify account too, remove it in Spotify's app settings.", 'Open',
         () => window.open('https://www.spotify.com/account/apps/', '_blank', 'noopener'));
     }
     drawSpotify();
     shows.append(spBox);
-    const listen = toggle("Show what I'm listening to",
-      'Playing now or last played, here on Spotiky (and on Spotify, if linked). Off: nothing is kept.', was.showListening, 'pfListening');
+    const listen = toggle("Show what I'm listening to", spotifyLinking
+      ? 'Playing now or last played, here on Spotiky (and on Spotify, if you signed in with Spotify). Off: nothing is kept.'
+      : 'Playing now or last played, here on Spotiky. Off: nothing is kept.', was.showListening, 'pfListening');
 
     // Which playlists are on it
     const chosen = new Map(lib.playlists.map(p => [p.id, !!p.listed]));

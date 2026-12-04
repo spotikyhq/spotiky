@@ -20,9 +20,13 @@
 //   GET  /profile/check?handle=name  whether a handle can be yours: { handle, free, error? }
 //   POST /profile/save        { handle, name, bio, public, showCodes, showSpotify, showListening, lists: { id: true | false } }
 //   POST /me/listened         { track, start, end, length }: what you just played here, kept only while your profile shows it
-// Spotify: link your account (Authorization Code with PKCE); off until SPOTIFY_LINK_ID is set
+// Spotify: link your account. Anyone can, by naming a public playlist with a code:
+//   POST /spotify/claim       -> { code, minutes }: the code to name one of your public playlists with
+//   POST /spotify/claim/check { playlist } -> links the account that made that playlist
+// Or with Spotify sign-in (Authorization Code with PKCE), which also shows what's playing there;
+// off until SPOTIFY_LINK_ID is set, and Spotify caps it at 5 accounts:
 //   POST /spotify/link        { nonce } -> { url } to send you to Spotify; Spotify sends you back to spotiky.com/spotify/callback
-//   POST /spotify/unlink      forgets your Spotify account and its tokens
+//   POST /spotify/unlink      forgets your Spotify account (and its tokens, if it signed in)
 // Accounts: email + a 6-digit code. Signed-in requests carry "Authorization: Bearer <token>".
 //   POST /auth/start          { email } -> emails a sign-in code
 //   POST /auth/verify         { email, code } -> { token }
@@ -708,6 +712,8 @@ const ROUTES = {
   "GET /profile/check": checkHandle,
   "POST /profile/save": saveProfile,
   "POST /me/listened": listened,
+  "POST /spotify/claim": claimSpotify,
+  "POST /spotify/claim/check": checkClaim,
   "POST /spotify/link": linkSpotify,
   "POST /spotify/unlink": unlinkSpotify,
   "POST /auth/start": startSignIn,
@@ -789,6 +795,8 @@ const SCHEMA = [
   // the browser that set out (a hash of the nonce in its spotiky_link cookie)
   `CREATE TABLE IF NOT EXISTS spotify_states (state TEXT PRIMARY KEY, owner TEXT NOT NULL, verifier TEXT NOT NULL, browser TEXT NOT NULL,
      expires INTEGER NOT NULL)`,
+  // A code an owner can name a playlist with, to prove a Spotify account is theirs (60 minutes)
+  `CREATE TABLE IF NOT EXISTS spotify_claims (owner TEXT PRIMARY KEY, code TEXT NOT NULL, expires INTEGER NOT NULL)`,
   // The last song an owner played on Spotiky: one row each, overwritten, kept only while their profile shows it
   `CREATE TABLE IF NOT EXISTS listening (owner TEXT PRIMARY KEY, track TEXT NOT NULL, start INTEGER NOT NULL DEFAULT 0,
      "end" INTEGER, at INTEGER NOT NULL, until INTEGER NOT NULL)`,
@@ -798,6 +806,7 @@ const SCHEMA = [
 const COLUMNS = [
   ["profiles", "show_spotify", "INTEGER NOT NULL DEFAULT 0"],
   ["profiles", "show_listening", "INTEGER NOT NULL DEFAULT 0"],
+  ["spotify_links", "via", "TEXT NOT NULL DEFAULT 'signin'"],   // 'signin' (has tokens) or 'playlist' (proved with a code)
 ];
 
 async function upgradeDB(db) {
@@ -1992,8 +2001,8 @@ async function ownProfile(db, row) {
 
 // Your linked Spotify account, as /account shows it (never its tokens)
 async function ownSpotify(db, owner) {
-  const link = await db.prepare("SELECT name, url, image, linked, relink FROM spotify_links WHERE owner = ?").bind(owner).first();
-  return link ? { name: link.name, url: link.url, image: link.image || null, linked: link.linked, relink: !!link.relink } : null;
+  const link = await db.prepare("SELECT name, url, image, linked, relink, via FROM spotify_links WHERE owner = ?").bind(owner).first();
+  return link ? { name: link.name, url: link.url, image: link.image || null, linked: link.linked, relink: !!link.relink, via: link.via || "signin" } : null;
 }
 
 const PROFILE_RULES = { handleMin: HANDLE_MIN, handleMax: HANDLE_MAX, nameMax: NAME_MAX, bioMax: BIO_MAX, holdDays: HANDLE_HOLD_DAYS, changesPerDay: HANDLE_CHANGES_PER_DAY };
@@ -2007,7 +2016,8 @@ async function myProfile({ request, env }) {
     env.DB.prepare("SELECT * FROM profiles WHERE owner = ?").bind(owner).first(),
     ownSpotify(env.DB, owner),
   ]);
-  return json({ profile: row ? await ownProfile(env.DB, row) : null, spotify, spotifyLinking: !!spotifyClient(env), rules: PROFILE_RULES });
+  // spotifyProof: anyone can link by naming a playlist; spotifyLinking: Spotify sign-in is set up too
+  return json({ profile: row ? await ownProfile(env.DB, row) : null, spotify, spotifyProof: true, spotifyLinking: !!spotifyClient(env), rules: PROFILE_RULES });
 }
 
 // GET /profile/check?handle=name: whether it can be yours, checked as you type
@@ -2156,6 +2166,99 @@ async function unseal(env, sealed) {
   }
 }
 
+// ---- Linking by proof: a playlist named with a code ----
+// Spotify's sign-in serves 5 accounts at most for an app like Spotiky, so anyone can also link by
+// proof. Spotiky gives a code; they name one of their public playlists with it and paste its link;
+// the playlist's public page says who made it (its music:creator tag), and that account's public
+// page gives its name and picture. That's what gets linked: no tokens, so what's playing on
+// Spotify still needs sign-in. The playlist can be renamed or deleted afterwards.
+
+const CLAIM_MINUTES = 60;
+
+// POST /spotify/claim -> { code, minutes }: the code (the same one while it lasts)
+async function claimSpotify({ request, env }) {
+  if (!env.DB) return notSetUp();
+  const owner = await signedIn(request, env);
+  if (!owner) return json({ error: "Sign in to link Spotify" }, 401);
+  const db = env.DB;
+  const now = Date.now();
+  const kept = await db.prepare("SELECT code, expires FROM spotify_claims WHERE owner = ?").bind(owner).first();
+  if (kept && kept.expires > now + 10 * MINUTE) return json({ code: kept.code, minutes: Math.floor((kept.expires - now) / MINUTE) });
+  if (!(await allow(db, "spotify-claim:" + owner, 20, HOUR))) return json({ error: "Too many codes. Try again in a while." }, 429);
+  let code;
+  do code = "spotiky-" + withDigit(randomId(6)); while (rude(code.slice(8)));
+  await db.prepare(`INSERT INTO spotify_claims (owner, code, expires) VALUES (?, ?, ?)
+    ON CONFLICT (owner) DO UPDATE SET code = excluded.code, expires = excluded.expires`).bind(owner, code, now + CLAIM_MINUTES * MINUTE).run();
+  return json({ code, minutes: CLAIM_MINUTES });
+}
+
+// POST /spotify/claim/check { playlist }: links the account that made the playlist named with your code
+async function checkClaim({ body, request, env }) {
+  if (!env.DB) return notSetUp();
+  const owner = await signedIn(request, env);
+  if (!owner) return json({ error: "Sign in to link Spotify" }, 401);
+  const db = env.DB;
+  const claim = await db.prepare("SELECT code, expires FROM spotify_claims WHERE owner = ?").bind(owner).first();
+  if (!claim || claim.expires < Date.now()) return json({ error: "Your code ran out. Get a new one, then rename the playlist.", expired: true }, 410);
+  const m = String((body && body.playlist) || "").match(/playlist[/:]([A-Za-z0-9]{22})(?![A-Za-z0-9])/);
+  if (!m) return json({ error: "Paste the playlist's link, like open.spotify.com/playlist/…" }, 400);
+  if (!(await allow(db, "spotify-check:" + owner, 30, HOUR))) return json({ error: "Too many checks. Try again in a while." }, 429);
+  const page = await spotifyPage(`https://open.spotify.com/playlist/${m[1]}`);
+  if (!page) return json({ error: "Couldn't open that playlist. Make sure it's public, then try again." }, 404);
+  const meta = metaTags(page);
+  // The code, as written or with a space or underscore after "spotiky", in any case
+  const wanted = new RegExp("spotiky[\\s_-]*" + claim.code.slice(8) + "(?![0-9a-z])", "i");
+  if (![meta["og:title"], meta["og:description"], meta.title].some(t => t && wanted.test(t))) {
+    return json({ error: `That playlist isn't named ${claim.code} yet. If you just renamed it, Spotify can take a minute to show it: try again shortly.`, notYet: true }, 409);
+  }
+  const made = String(meta["music:creator"] || "").match(/^https:\/\/open\.spotify\.com\/user\/([^/?#\s"]{1,128})\/?$/);
+  if (!made) return json({ error: "Couldn't tell who made that playlist. Try again in a moment." }, 502);
+  let id = made[1];
+  try { id = decodeURIComponent(id); } catch (err) { /* already plain */ }
+  if (!id || id.length > 64) return json({ error: "Couldn't tell who made that playlist. Try again in a moment." }, 502);
+  const url = `https://open.spotify.com/user/${encodeURIComponent(id)}`;
+  const profile = await spotifyPage(url);
+  const pm = profile ? metaTags(profile) : {};
+  const name = plainText(pm["og:title"] || String(pm.title || "").replace(/\s+on Spotify$/i, ""), 60) || id;
+  const image = /^https:\/\/i\.scdn\.co\/image\/[A-Za-z0-9]+$/.test(pm["og:image"] || "") ? pm["og:image"] : null;
+  // The same account signed in before keeps its tokens; another account replaces the link
+  await db.batch([
+    db.prepare("DELETE FROM spotify_links WHERE spotify_id = ? AND owner != ?").bind(id, owner),   // one Spotiky account per Spotify account
+    db.prepare(`INSERT INTO spotify_links (owner, spotify_id, name, url, image, tokens, linked, via) VALUES (?, ?, ?, ?, ?, '', ?, 'playlist')
+      ON CONFLICT (owner) DO UPDATE SET name = excluded.name, url = excluded.url, image = excluded.image, linked = excluded.linked,
+        tokens = CASE WHEN spotify_links.spotify_id = excluded.spotify_id THEN spotify_links.tokens ELSE '' END,
+        via = CASE WHEN spotify_links.spotify_id = excluded.spotify_id THEN spotify_links.via ELSE 'playlist' END,
+        now = CASE WHEN spotify_links.spotify_id = excluded.spotify_id THEN spotify_links.now ELSE NULL END,
+        spotify_id = excluded.spotify_id, relink = 0`).bind(owner, id, name, url, image, new Date().toISOString()),
+    db.prepare("DELETE FROM spotify_claims WHERE owner = ?").bind(owner),
+  ]);
+  return json({ spotify: await ownSpotify(db, owner) });
+}
+
+// A public open.spotify.com page, or null
+async function spotifyPage(url) {
+  try {
+    const res = await fetch(url, { headers: { "User-Agent": UA, "Accept-Language": "en" } });
+    return res.ok ? await res.text() : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+// A page's <meta property|name="…" content="…"> tags (lowercase keys) and its <title>, unescaped
+function metaTags(html) {
+  const out = {};
+  const head = String(html).slice(0, 300000);
+  for (const tag of head.match(/<meta\b[^>]*>/gi) || []) {
+    const key = (tag.match(/\b(?:property|name)\s*=\s*(["'])(.*?)\1/i) || [])[2];
+    const content = (tag.match(/\bcontent\s*=\s*(["'])([\s\S]*?)\1/i) || [])[2];
+    if (key && content != null && !(key.toLowerCase() in out)) out[key.toLowerCase()] = entities(content);
+  }
+  const t = head.match(/<title[^>]*>([^<]*)<\/title>/i);
+  if (t) out.title = entities(t[1]).trim();
+  return out;
+}
+
 // POST /spotify/link { nonce } -> { url }: where to send the person to approve linking on Spotify.
 // The page also puts the nonce in a short-lived spotiky_link cookie; the callback only links when
 // it comes back in that same browser, so nobody can start a trip and get someone else to finish
@@ -2217,13 +2320,18 @@ async function spotifyCallback(request, env, url) {
   const page = user.external_urls && typeof user.external_urls.spotify === "string" && /^https:\/\/open\.spotify\.com\//.test(user.external_urls.spotify)
     ? user.external_urls.spotify : `https://open.spotify.com/user/${encodeURIComponent(user.id)}`;
   const tokens = await seal(env, { access: tok.access_token, refresh: tok.refresh_token, accessExpires: Date.now() + (Number(tok.expires_in) || 3600) * 1000 });
-  await db.batch([
+  const writes = () => [
     db.prepare("DELETE FROM spotify_links WHERE spotify_id = ? AND owner != ?").bind(user.id, trip.owner),   // one Spotiky account per Spotify account
-    db.prepare(`INSERT INTO spotify_links (owner, spotify_id, name, url, image, tokens, linked) VALUES (?, ?, ?, ?, ?, ?, ?)
+    db.prepare(`INSERT INTO spotify_links (owner, spotify_id, name, url, image, tokens, linked, via) VALUES (?, ?, ?, ?, ?, ?, ?, 'signin')
       ON CONFLICT (owner) DO UPDATE SET spotify_id = excluded.spotify_id, name = excluded.name, url = excluded.url, image = excluded.image,
-        tokens = excluded.tokens, linked = excluded.linked, relink = 0, now = NULL, now_checked = 0, refreshing = 0`)
+        tokens = excluded.tokens, linked = excluded.linked, via = 'signin', relink = 0, now = NULL, now_checked = 0, refreshing = 0`)
       .bind(trip.owner, user.id, plainText(user.display_name || user.id, 60), page, bestImage(user.images), tokens, new Date().toISOString()),
-  ]);
+  ];
+  await db.batch(writes()).catch(async err => {   // a table from before the via column: add it, then write again
+    if (!/no such (table|column)|has no column named/i.test(String(err && err.message))) throw err;
+    await upgradeDB(db);
+    await db.batch(writes());
+  });
   return back("linked");
 }
 
@@ -2327,7 +2435,7 @@ async function spotifyNow(db, env, link) {
 // Playing now, or played last, on Spotify (when linked) or on Spotiky: playing beats played, then newest
 async function nowListening(db, env, owner) {
   const [link, here] = await Promise.all([
-    spotifyClient(env) ? db.prepare("SELECT * FROM spotify_links WHERE owner = ? AND relink = 0").bind(owner).first() : null,
+    spotifyClient(env) ? db.prepare("SELECT * FROM spotify_links WHERE owner = ? AND relink = 0 AND tokens != ''").bind(owner).first() : null,
     db.prepare("SELECT * FROM listening WHERE owner = ?").bind(owner).first(),
   ]);
   const spotify = link ? await spotifyNow(db, env, link).catch(() => null) : null;
