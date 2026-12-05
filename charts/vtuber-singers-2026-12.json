@@ -1,0 +1,257 @@
+{
+ "title": "VTuber singers on Spotify, December 2026",
+ "blurb": "The song each of 22 VTuber singers is most played for on Spotify, every one starting at its best part.",
+ "method": "For each singer, the first song in the Popular list on their Spotify artist page, which Spotify orders by recent plays, as of December 4, 2026. The singers are from hololive, plus KAF and Shigure Ui. The list isn't ranked: singers are in alphabetical order. Each song starts at its best part: where people clip it on Spotiky, or else its chorus from time-synced lyrics (LRCLIB), or else a guess.",
+ "updated": "December 4, 2026",
+ "ranked": false,
+ "sources": [
+  {
+   "name": "AZKi on Spotify",
+   "url": "https://open.spotify.com/artist/0HX3yJ7THlqC9drRqhOkgo"
+  },
+  {
+   "name": "Amane Kanata on Spotify",
+   "url": "https://open.spotify.com/artist/3xYcccivSuAU13ZHypWoNW"
+  },
+  {
+   "name": "FUWAMOCO on Spotify",
+   "url": "https://open.spotify.com/artist/1xMnU9x62MT8ojHTxaR2dl"
+  },
+  {
+   "name": "Gawr Gura on Spotify",
+   "url": "https://open.spotify.com/artist/1Spm887PTszc2AoNYpoCld"
+  },
+  {
+   "name": "Hakos Baelz on Spotify",
+   "url": "https://open.spotify.com/artist/3h5FLKIAPF9O96Sdz2j4Jb"
+  },
+  {
+   "name": "Hoshimachi Suisei on Spotify",
+   "url": "https://open.spotify.com/artist/5DMtkYMG6lksJxvoT3A8Bb"
+  },
+  {
+   "name": "Houshou Marine on Spotify",
+   "url": "https://open.spotify.com/artist/3jr9dek0jOHZJENWK6i1i7"
+  },
+  {
+   "name": "IRyS on Spotify",
+   "url": "https://open.spotify.com/artist/7y1hO3QeftnOJmWCbzeZav"
+  },
+  {
+   "name": "KAF on Spotify",
+   "url": "https://open.spotify.com/artist/2c32JruIkUyfdycHmhIph4"
+  },
+  {
+   "name": "Mori Calliope on Spotify",
+   "url": "https://open.spotify.com/artist/1PhE6rv0146ZTQosoPDjk8"
+  },
+  {
+   "name": "Nanashi Mumei on Spotify",
+   "url": "https://open.spotify.com/artist/3LWmimMpybGBGCjuvFqhAT"
+  },
+  {
+   "name": "Ninomae Ina'nis on Spotify",
+   "url": "https://open.spotify.com/artist/3iPvwu8p75fYRa0V4wi8gN"
+  },
+  {
+   "name": "Omaru Polka on Spotify",
+   "url": "https://open.spotify.com/artist/4lnAamuhZv4tmgOMryoB73"
+  },
+  {
+   "name": "Sakura Miko on Spotify",
+   "url": "https://open.spotify.com/artist/0DIMRqsBVp1QcIEOCTbtX9"
+  },
+  {
+   "name": "Shigure Ui on Spotify",
+   "url": "https://open.spotify.com/artist/4QmmjQcHDOxrHKUHtpBVyt"
+  },
+  {
+   "name": "Shirakami Fubuki on Spotify",
+   "url": "https://open.spotify.com/artist/2GR0oaCTOgws9PfuheMw0k"
+  },
+  {
+   "name": "Shishiro Botan on Spotify",
+   "url": "https://open.spotify.com/artist/6SJuFGUxkapaefayFdBwWz"
+  },
+  {
+   "name": "Takanashi Kiara on Spotify",
+   "url": "https://open.spotify.com/artist/6UCFRdg4ySMWj6O4QRKyZs"
+  },
+  {
+   "name": "Tokoyami Towa on Spotify",
+   "url": "https://open.spotify.com/artist/0XZGQi9wNsE1z9L0AWhC82"
+  },
+  {
+   "name": "Tsunomaki Watame on Spotify",
+   "url": "https://open.spotify.com/artist/68609MOnEU86kVyMf26JnM"
+  },
+  {
+   "name": "Usada Pekora on Spotify",
+   "url": "https://open.spotify.com/artist/4JlcSp9i5LcilRSMqaVimt"
+  },
+  {
+   "name": "Yukihana Lamy on Spotify",
+   "url": "https://open.spotify.com/artist/0qysjJL9vlQUriZJRQmcVE"
+  },
+  {
+   "name": "LRCLIB, for the choruses",
+   "url": "https://lrclib.net"
+  }
+ ],
+ "items": [
+  {
+   "id": "6D2rZM4iQ57er78q28jGqq",
+   "title": "The Last Frontier",
+   "artist": "AZKi, Hoshimachi Suisei",
+   "duration": 310,
+   "stat": "AZKi’s most-played song"
+  },
+  {
+   "id": "5dNsClrMrKih5fTFbZ0t6D",
+   "title": "特者生存ワンダラダー！！",
+   "artist": "天音かなた",
+   "duration": 264,
+   "stat": "Amane Kanata’s most-played song"
+  },
+  {
+   "id": "0K1xwwKZkuI7ixSgSem0Fv",
+   "title": "Rebellion",
+   "artist": "Shiori Novella, Koseki Bijou, Nerissa Ravencroft, FUWAMOCO, hololive -Advent-",
+   "duration": 227,
+   "stat": "FUWAMOCO’s most-played song"
+  },
+  {
+   "id": "0G3R0PATIBBSKZLECKhtY7",
+   "title": "Ash Again",
+   "artist": "Gawr Gura, Casey Edwards",
+   "duration": 282,
+   "stat": "Gawr Gura’s most-played song"
+  },
+  {
+   "id": "73M1sQCB2j6B9thayU4AUQ",
+   "title": "HEADSHOT",
+   "artist": "Hakos Baelz",
+   "duration": 172,
+   "stat": "Hakos Baelz’s most-played song"
+  },
+  {
+   "id": "5Ct010aQ4rroKyjKhTlS7I",
+   "title": "ビビデバ",
+   "artist": "Hoshimachi Suisei",
+   "duration": 165,
+   "stat": "Hoshimachi Suisei’s most-played song"
+  },
+  {
+   "id": "0woYKOagY34VuFUAKMvoMy",
+   "title": "I I I",
+   "artist": "Houshou Marine, Kobo Kanaeru",
+   "duration": 188,
+   "stat": "Houshou Marine’s most-played song"
+  },
+  {
+   "id": "5j4zF9cJiOLTSCk3TvvXWR",
+   "title": "Carbonated Love",
+   "artist": "IRyS",
+   "duration": 271,
+   "stat": "IRyS’s most-played song"
+  },
+  {
+   "id": "1Gp94UwuwbbS4vsLfaDiBz",
+   "title": "わたしの線香",
+   "artist": "花譜, 羽生まゐご",
+   "duration": 154,
+   "stat": "KAF’s most-played song"
+  },
+  {
+   "id": "3sE2VokkeH68napilCny6J",
+   "title": "LET'S JUST CRASH",
+   "artist": "Mori Calliope",
+   "duration": 196,
+   "stat": "Mori Calliope’s most-played song"
+  },
+  {
+   "id": "7tmkved6SCLlMJGXZhpMJ8",
+   "title": "mumei",
+   "artist": "Nanashi Mumei",
+   "duration": 253,
+   "stat": "Nanashi Mumei’s most-played song"
+  },
+  {
+   "id": "0WOF6JQXZF0EDbrn5PMewI",
+   "title": "TAKO∞TAKOVER",
+   "artist": "Ninomae Ina’nis",
+   "duration": 217,
+   "stat": "Ninomae Ina'nis’s most-played song"
+  },
+  {
+   "id": "0dx3ntI5kOq8gmqwt1kikE",
+   "title": "ぽ",
+   "artist": "尾丸ポルカ",
+   "duration": 141,
+   "stat": "Omaru Polka’s most-played song"
+  },
+  {
+   "id": "4YkPA1WxdXsP1HNjANxvu3",
+   "title": "シュガーラッシュ",
+   "artist": "Sakura Miko, Hoshimachi Suisei, miComet",
+   "duration": 180,
+   "stat": "Sakura Miko’s most-played song"
+  },
+  {
+   "id": "40Z5C1LzwZYLWZp2lcvCEf",
+   "title": "うい麦畑でつかまえて",
+   "artist": "しぐれうい",
+   "duration": 223,
+   "stat": "Shigure Ui’s most-played song"
+  },
+  {
+   "id": "6C1LVRb3AP1kxAHZxGF3dn",
+   "title": "SUPERNOVA",
+   "artist": "白上フブキ",
+   "duration": 220,
+   "stat": "Shirakami Fubuki’s most-played song"
+  },
+  {
+   "id": "58a5blOzcs5izFznkf6u5j",
+   "title": "シミュラクル",
+   "artist": "獅白ぼたん",
+   "duration": 180,
+   "stat": "Shishiro Botan’s most-played song"
+  },
+  {
+   "id": "1b6NEMRsLGGE8ONCW3jmA7",
+   "title": "MIRAGE",
+   "artist": "Takanashi Kiara",
+   "duration": 207,
+   "stat": "Takanashi Kiara’s most-played song"
+  },
+  {
+   "id": "1hLWGQJDCPMmEMJ3cPxMqE",
+   "title": "Palette",
+   "artist": "常闇トワ",
+   "duration": 216,
+   "stat": "Tokoyami Towa’s most-played song"
+  },
+  {
+   "id": "0PNkniK6K47YBy4QpmM1nG",
+   "title": "RESPAWN!!",
+   "artist": "角巻わため",
+   "duration": 207,
+   "stat": "Tsunomaki Watame’s most-played song"
+  },
+  {
+   "id": "6gtqm6Hpuyq133BvPG4oBu",
+   "title": "ブライダルドリーム",
+   "artist": "兎田ぺこら, Houshou Marine",
+   "duration": 192,
+   "stat": "Usada Pekora’s most-played song"
+  },
+  {
+   "id": "4ZpccVdCxMMVhz6V3I1x0Q",
+   "title": "推したら引けない恋でした",
+   "artist": "博衣こより, AZKi, 雪花ラミィ",
+   "duration": 176,
+   "stat": "Yukihana Lamy’s most-played song"
+  }
+ ]
+}

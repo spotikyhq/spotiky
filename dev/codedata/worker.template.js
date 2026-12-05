@@ -8,6 +8,15 @@
 //   GET  /codes?c=夜光,𓇰𓇶      which song each code stands for: { "夜光": {type: "track", id}, "𓇰𓇶": null }
 //   POST /suggest             { type: "track", id } -> code suggestions for the song
 //   POST /claim               the same, plus { zh: {code, chars, why}, eg: {code, why}, em: {code, why} } -> saves them
+// Best parts: where to start a song when nobody has picked a clip
+//   GET  /hook?id=TRACK_ID    { id, start, end, from: "people" | "lyrics" | "guess", sure, people }
+//   GET  /spotify/list?id=ID&type=playlist|album   a public Spotify playlist's or album's songs (the
+//                             first 100): { type, id, name, by, image, tracks: [{ id, title, artist, duration }] }
+//   GET  /genre?genre=k-pop&country=us   today's iTunes Store chart for a genre in a country, as Spotify
+//                             songs: { from, genre, country, name, items: [{ rank, id, title, artist }],
+//                             missing: [{ rank, title, artist }] (not found on Spotify), total, built }
+//   GET  /tag?tag=nightcore   the songs Last.fm listeners tag with a genre or scene most, the same shape
+//   GET  /genre/status        { genres: [{ slug, name }], tags (LASTFM_KEY set), search: off | ok | … }
 // Playlists
 //   GET  /playlist?id=5mh     a saved playlist: { id, items, labels, mine }
 //   POST /playlist/suggest    { items } -> an ID and a set of four labels for the playlist
@@ -38,6 +47,13 @@
 //   AI              binding to Workers AI, which suggests codes from what a song is about
 //   RESEND_API_KEY  secret: sends the sign-in codes (resend.com)
 //   PEPPER          secret: long random text mixed into every stored hash. Never change it.
+//   LASTFM_KEY      secret: a Last.fm API key, for charts of any genre or scene (/charts/tag/…). Off
+//                   when unset. Since December 2026 Last.fm gives API keys only to Last.fm Pro subscribers.
+//   SPOTIFY_SEARCH_ID, SPOTIFY_SEARCH_SECRET  optional: a Spotify app's Client ID (a variable) and Client
+//                   secret (a secret), so genre charts can find brand-new songs with Spotify's search
+//                   (ListenBrainz knows most others). Its own pair, so it doesn't switch on account linking.
+//   LRCLIB_APP_ID, LRCLIB_KEY  optional: a registered LRCLIB server app (lrclib.net) gets more
+//                   lyrics look-ups a minute than an anonymous one. Best parts work without them.
 //   SPOTIFY_LINK_ID the Spotify app's Client ID, for linking Spotify accounts (not a secret; leave it
 //                   unset to keep linking off). The app needs https://spotiky.com/spotify/callback
 //                   as a Redirect URI, and while it's in Development Mode only the people on its
@@ -124,6 +140,11 @@ const ROUTES = {
   "GET /codes": codes,
   "POST /suggest": suggest,
   "POST /claim": claim,
+  "GET /hook": getHook,
+  "GET /spotify/list": spotifyList,
+  "GET /genre": genreChart,
+  "GET /tag": tagChart,
+  "GET /genre/status": genreStatus,
   "GET /playlist": getPlaylist,
   "POST /playlist/suggest": suggestPlaylist,
   "POST /playlist/save": savePlaylist,
@@ -228,6 +249,18 @@ const SCHEMA = [
   // The last song an owner played on Spotiky: one row each, overwritten, kept only while their profile shows it
   `CREATE TABLE IF NOT EXISTS listening (owner TEXT PRIMARY KEY, track TEXT NOT NULL, start INTEGER NOT NULL DEFAULT 0,
      "end" INTEGER, at INTEGER NOT NULL, until INTEGER NOT NULL)`,
+  // Best parts found from lyrics (or guessed), so each song is looked up once in a while, not every time
+  `CREATE TABLE IF NOT EXISTS hooks (track TEXT PRIMARY KEY, start INTEGER NOT NULL, "end" INTEGER NOT NULL,
+     source TEXT NOT NULL, sure TEXT NOT NULL, checked INTEGER NOT NULL)`,
+  // The clips in saved playlists, one per song per playlist: where people clip each song. "who" is the
+  // owner (or the snapshot), so one person counts once; "auto" marks times the page filled in itself.
+  `CREATE TABLE IF NOT EXISTS clip_votes (list TEXT NOT NULL, track TEXT NOT NULL, start INTEGER NOT NULL, "end" INTEGER,
+     who TEXT NOT NULL, auto INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY (list, track))`,
+  `CREATE INDEX IF NOT EXISTS clip_votes_by_track ON clip_votes (track)`,
+  // Genre charts, built from Last.fm and ListenBrainz when someone asks, kept a week
+  `CREATE TABLE IF NOT EXISTS genre_charts (key TEXT PRIMARY KEY, name TEXT NOT NULL, items TEXT NOT NULL, built INTEGER NOT NULL, extra TEXT)`,
+  // Songs found on Spotify by artist and title (key: folded lead artist|title), and misses (id NULL)
+  `CREATE TABLE IF NOT EXISTS song_matches (key TEXT PRIMARY KEY, id TEXT, via TEXT NOT NULL, checked INTEGER NOT NULL)`,
 ];
 
 // Columns added to tables after they were first made. Each runs once; one already there is skipped.
@@ -844,6 +877,7 @@ async function savePlaylist({ body, request, env }) {
     else if (items !== row.items) writes.push(db.prepare("DELETE FROM liner_notes WHERE list = ?").bind(row.id));   // they were for other songs
     if (items !== row.items) writes.push(historyRow(db, row.id, at, "edit", { songs: items.split(",").length }));
     await db.batch(writes);
+    await keepVotes(db, row.id, items, owner, body.auto);
     const saved = await db.prepare(`${WITH_SHELF} WHERE p.id = ?`).bind(row.id).first();
     return json({ ...playlistReply(saved, owner, true), renamesLeft: await renamesLeft(db, row.id) });
   }
@@ -864,6 +898,7 @@ async function savePlaylist({ body, request, env }) {
     const shown = typeof body.id === "string" && typeof body.idSig === "string"
       && sameText(body.idSig, await keyed(env, `pid:${owner}:${body.id}`)) ? [body.id] : [];
     const id = await insertPlaylist(db, { ...row, owner }, withFirst(shown, randomIds()), notes && notes.notes);
+    await keepVotes(db, id, items, owner, body.auto);
     const saved = await db.prepare(`${WITH_SHELF} WHERE p.id = ?`).bind(id).first();
     return json({ ...playlistReply(saved, owner), renamesLeft: RENAMES_PER_DAY });
   }
@@ -876,7 +911,23 @@ async function savePlaylist({ body, request, env }) {
     if (again) return json(playlistReply(again, null));
     throw new Error("Couldn't save the playlist");
   }
+  await keepVotes(db, id, items, "snap:" + id, body.auto);
   return json(playlistReply({ ...row, id, owner: null }, null));
+}
+
+// Counting a playlist's clips toward best parts never stops the playlist saving
+async function keepVotes(db, ...args) {
+  try {
+    await voteClips(db, ...args);
+  } catch (err) {
+    if (!/no such (table|column)|has no column named/i.test(String(err && err.message))) return console.log("Couldn't count clips: " + err);
+    try {
+      await upgradeDB(db);
+      await voteClips(db, ...args);
+    } catch (err2) {
+      console.log("Couldn't count clips: " + err2);
+    }
+  }
 }
 
 async function myPlaylists({ request, env }) {
@@ -2017,6 +2068,756 @@ async function allow(db, key, limit, windowMs) {
 // Where a request comes from, hashed so no IP address is ever stored
 const ipKey = (request, env) => keyed(env, "ip:" + (request.headers.get("CF-Connecting-IP") || "unknown"));
 
+// ---- Best parts: where a song is at its best --------------------------------------------------
+// GET /hook?id=TRACK: the clip to play when nobody has picked one. In this order:
+//   people  where people clip the song in their saved playlists (two or more people, starting
+//           within a few seconds of each other)
+//   lyrics  its chorus, from time-synced lyrics (LRCLIB): the lines that come back most, the
+//           runs of lines that repeat together, and the lines with the song's title in them. A
+//           sped-up, nightcore or slowed version uses the original's lyrics, stretched to fit.
+//   guess   about a third of the way in, when there's nothing better to go on
+// Only the times are kept. The lyrics are read and dropped, never stored or shown.
+
+const LRCLIB = "https://lrclib.net";
+const LRCLIB_AGENT = "Spotiky (https://spotiky.com)";
+const HOOK_LEN = 22, HOOK_MIN = 12, HOOK_MAX = 30;   // seconds: a best part's usual, shortest and longest length
+const HOOK_NEAR = 4;            // seconds: clips that start this close together are the same pick
+const HOOKS_PER_HOUR = 300;     // songs one visitor can have looked up fresh in an hour
+const HOOK_CACHE = { "Cache-Control": "public, max-age=600" };
+const hookKeep = source => (source === "lyrics" ? 180 : 14) * DAY;   // then look again: lyrics get added
+
+class LyricsBusy extends Error {
+  constructor(wait) { super("LRCLIB is busy"); this.wait = Math.min(Math.max(Number(wait) || 30, 5), 600); }
+}
+
+async function getHook({ url, request, env }) {
+  if (!env.DB) return notSetUp();
+  const db = env.DB;
+  const id = String(url.searchParams.get("id") || "");
+  if (!ID_RE.test(id)) return json({ error: "That isn't a Spotify song" }, 400);
+  const people = await peopleHook(db, id);
+  if (people && people.people >= 2) return json(hookReply(id, people), 200, HOOK_CACHE);
+  // one person's clip beats a guess, but not the chorus
+  const pick = found => people && found.source === "guess" ? people : found;
+  const kept = await db.prepare("SELECT * FROM hooks WHERE track = ?").bind(id).first();
+  if (kept && Date.now() - kept.checked < hookKeep(kept.source)) return json(hookReply(id, pick(kept)), 200, HOOK_CACHE);
+  if (!(await allow(db, "hook:" + (await ipKey(request, env)), HOOKS_PER_HOUR, HOUR))) {
+    if (kept) return json(hookReply(id, pick(kept)), 200, HOOK_CACHE);
+    return json({ error: "Too many songs looked up from here. Try again in a while." }, 429);
+  }
+  const facts = await trackFacts(id);
+  if (!facts) return json({ error: "Spotify doesn't know this song" }, 404);
+  let found;
+  try {
+    found = await lyricsHook(facts, env);
+  } catch (err) {
+    if (!(err instanceof LyricsBusy)) throw err;
+    if (kept) return json(hookReply(id, pick(kept)), 200, HOOK_CACHE);
+    return json({ error: "The lyrics service is busy. Try again in a minute.", busy: true, retry: err.wait }, 503, { "Retry-After": String(err.wait) });
+  }
+  const row = found ? { source: "lyrics", ...found } : { source: "guess", ...guessHook(facts.duration) };
+  await db.prepare(`INSERT INTO hooks (track, start, "end", source, sure, checked) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (track) DO UPDATE SET start = excluded.start, "end" = excluded."end", source = excluded.source,
+    sure = excluded.sure, checked = excluded.checked`).bind(id, row.start, row.end, row.source, row.sure, Date.now()).run();
+  return json(hookReply(id, pick(row)), 200, HOOK_CACHE);
+}
+
+const hookReply = (id, h) => ({ id, start: h.start, end: h.end, from: h.source, sure: h.sure, people: h.people || 0 });
+
+// Where people clip this song: the biggest group of clips starting within HOOK_NEAR seconds of
+// each other, each person counted once. Deleted playlists and times the page filled in don't count.
+async function peopleHook(db, id) {
+  const { results } = await db.prepare(`SELECT v.start AS start, v."end" AS "end", v.who AS who FROM clip_votes v
+    LEFT JOIN shelf s ON s.id = v.list WHERE v.track = ? AND v.auto = 0 AND s.deleted IS NULL LIMIT 500`).bind(id).all();
+  if (!results.length) return null;
+  results.sort((a, b) => a.start - b.start);
+  let best = null;
+  for (const first of results) {
+    const group = results.filter(v => v.start >= first.start && v.start <= first.start + HOOK_NEAR);
+    const who = new Set(group.map(v => v.who)).size;
+    if (!best || who > best.who) best = { group, who };
+  }
+  const middle = list => list[Math.floor((list.length - 1) / 2)];
+  const start = middle(best.group.map(v => v.start));
+  const ends = best.group.map(v => v.end).filter(e => e != null && e > start).sort((a, b) => a - b);
+  const end = ends.length ? middle(ends) : start + HOOK_LEN;
+  return { source: "people", start, end, sure: best.who >= 5 ? "high" : best.who >= 2 ? "medium" : "low", people: best.who };
+}
+
+// With nothing to go on: about a third of the way in, where a first chorus or drop usually is
+function guessHook(duration) {
+  const d = Number(duration) || 0;
+  if (!d) return { start: 50, end: 50 + HOOK_LEN, sure: "low" };   // length unknown: where it would be in a 3-minute song
+  if (d < 40) return { start: 0, end: Math.round(d), sure: "low" };
+  const start = Math.min(Math.max(Math.round(d * 0.3), 15), Math.max(d - HOOK_LEN, 0));
+  return { start, end: Math.min(start + HOOK_LEN, d), sure: "low" };
+}
+
+// What LRCLIB needs to find a song: its title, first artist and length in seconds
+async function trackFacts(id) {
+  const [title, html] = await Promise.all([oembedTitle(id), embedPage(id)]);
+  const name = title || (html && titleIn(html));
+  if (!name) return null;
+  const artist = html ? firstArtist(html) : null;
+  return { title: name, artist, duration: html ? durationIn(html) : null };
+}
+
+function firstArtist(html) {
+  const list = html.match(/"artists":\s*\[\s*\{[^\]]*?"name":\s*"((?:[^"\\]|\\.)*)"/);
+  if (list) return unjson(list[1]).trim() || null;
+  const all = artistsIn(html);
+  return all ? all.split(", ")[0] : null;
+}
+
+// The best part from the song's synced lyrics, or null when there are none (or they don't
+// show a chorus). Throws LyricsBusy when LRCLIB asks to wait.
+async function lyricsHook(facts, env) {
+  const found = await syncedLyrics(facts, env);
+  if (!found || !found.lrc) return null;
+  const hook = findHook(found.lrc, found.scale === 1 ? facts.duration : found.length, facts.title);
+  if (!hook) return null;
+  if (found.scale === 1) return hook;
+  const d = Number(facts.duration) || 0;   // a sped-up or slowed version: the original's times, stretched
+  const start = Math.floor(hook.start * found.scale), end = Math.ceil(hook.end * found.scale);
+  return { start, end: d ? Math.min(end, d) : end, sure: hook.sure === "high" ? "medium" : "low" };
+}
+
+const enc = encodeURIComponent;
+
+// LRCLIB's record for this song: { lrc, scale, length }, { lrc: null } for an instrumental, or null
+async function syncedLyrics({ title, artist, duration }, env) {
+  if (!artist) return null;
+  const d = Number(duration) || 0;
+  const exact = await lrclib(`/api/get?track_name=${enc(title)}&artist_name=${enc(artist)}` + (d ? `&duration=${d}` : ""), env);
+  if (exact && exact.instrumental) return { lrc: null };
+  if (exact && exact.syncedLyrics) return { lrc: exact.syncedLyrics, scale: 1 };
+  const plain = plainTitle(title);
+  const list = await lrclib(`/api/search?track_name=${enc(plain)}&artist_name=${enc(artist)}`, env);
+  const near = Array.isArray(list) && list.find(r => r && r.syncedLyrics && (!d || Math.abs(Number(r.duration) - d) <= 3));
+  if (near) return { lrc: near.syncedLyrics, scale: 1 };
+  const speed = speedVersion(title);
+  if (!speed || !d) return null;
+  // Nightcore uploads are often credited to the uploader, so look for the original by title alone
+  const by = /nightcore|sped|speed|slowed/i.test(artist) ? "" : `&artist_name=${enc(artist)}`;
+  const originals = await lrclib(`/api/search?track_name=${enc(speed.base)}${by}`, env);
+  const fits = r => {
+    const ratio = d / Number(r.duration);
+    return speed.dir === "up" ? ratio >= 0.6 && ratio <= 0.97 : ratio >= 1.03 && ratio <= 1.6;
+  };
+  const original = Array.isArray(originals) && originals.find(r => r && r.syncedLyrics && Number(r.duration) > 0 && fits(r));
+  return original ? { lrc: original.syncedLyrics, scale: d / Number(original.duration), length: Number(original.duration) } : null;
+}
+
+async function lrclib(path, env) {
+  const headers = { "User-Agent": LRCLIB_AGENT };
+  if (env && env.LRCLIB_APP_ID && env.LRCLIB_KEY) {
+    headers["Lrclib-App-Id"] = env.LRCLIB_APP_ID;
+    headers["Lrclib-Api-Key"] = env.LRCLIB_KEY;
+  }
+  let res;
+  try {
+    res = await fetch(LRCLIB + path, { headers });
+  } catch (err) {
+    throw new LyricsBusy(30);
+  }
+  if (res.status === 404) return null;
+  if (res.status === 400) return null;   // a title LRCLIB won't take
+  if (!res.ok) throw new LyricsBusy(res.headers.get("Retry-After"));
+  return res.json().catch(() => null);
+}
+
+// A title without what versions add: "Song - Remastered 2011" and "Song (feat. X)" are "Song"
+const plainTitle = title => String(title || "")
+  .replace(/\s+-\s+(?:.*\b(?:remaster(?:ed)?|version|edit|mix|live|mono|stereo|from)\b.*)$/i, "")
+  .replace(/\s*[([](?:feat\.?|ft\.?|featuring|with|from|prod\.?)\s[^)\]]*[)\]]/gi, "")
+  .trim() || String(title || "");
+
+// "Song (Sped Up)", "Song - Nightcore", "Nightcore - Song", "Song (slowed + reverb)": which way, and the song
+function speedVersion(title) {
+  const t = String(title || "");
+  const dir = /\b(?:sped|speed)[\s-]*up\b|\bnightcore\b/i.test(t) ? "up" : /\bslowed\b/i.test(t) ? "down" : null;
+  if (!dir) return null;
+  const base = t
+    .replace(/\s*[([【][^)\]】]*\b(?:sped|speed|nightcore|slowed|reverb)\b[^)\]】]*[)\]】]/gi, "")
+    .replace(/\s+[-–—]\s+[^-–—]*\b(?:sped|speed|nightcore|slowed|reverb)\b.*$/i, "")
+    .replace(/^\s*nightcore\s*[-–—:]\s*/i, "")
+    .trim();
+  return base && base !== t ? { base, dir } : null;
+}
+
+// LRC lines: [mm:ss.xx] text, a line can carry several times
+function lrcLines(lrc) {
+  const out = [];
+  for (const raw of String(lrc || "").split(/\r?\n/)) {
+    const tags = [...raw.matchAll(/\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]/g)];
+    if (!tags.length) continue;
+    const text = raw.replace(/\[[^\]]*\]/g, "").trim();
+    for (const t of tags) out.push({ t: Number(t[1]) * 60 + Number(t[2].replace(":", ".")), text });
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+// A line as it's compared: same letters, no punctuation, ad-libs in brackets left out
+const lyricKey = s => String(s).normalize("NFKC").toLowerCase().replace(/\([^)]*\)/g, " ")
+  .replace(/[\p{P}\p{S}]/gu, " ").replace(/\s+/g, " ").trim();
+const WIDE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+// The title as it would be sung: no "- Remastered", "(feat. …)" or bracketed extras
+function titleKey(title) {
+  const t = lyricKey(String(title || "").replace(/\s+-\s+.*$/, "").replace(/[([（【].*?[)\]）】]/g, " ").replace(/\b(?:feat|ft|with)\b.*$/i, ""));
+  const n = t.replace(/\s/g, "").length;
+  return n >= 3 || (n >= 2 && WIDE_SCRIPT.test(t)) ? t : null;
+}
+
+// A line's letter pairs as sorted numbers, and how much two lines share (Dice's coefficient)
+function bigrams(s) {
+  const x = " " + s + " ", out = new Float64Array(Math.max(x.length - 1, 0));
+  for (let i = 0; i + 1 < x.length; i++) out[i] = x.charCodeAt(i) * 65536 + x.charCodeAt(i + 1);
+  return out.sort();
+}
+function dice(a, b) {
+  let i = 0, j = 0, shared = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { shared++; i++; j++; } else if (a[i] < b[j]) i++; else j++;
+  }
+  return a.length + b.length ? 2 * shared / (a.length + b.length) : 1;
+}
+// A line's letter pairs hashed into 128 bits: close lines have close sketches
+function sketch(s) {
+  const x = " " + s + " ", bits = new Uint32Array(4);
+  for (let i = 0; i + 1 < x.length; i++) {
+    const h = Math.imul(x.charCodeAt(i) * 31 + x.charCodeAt(i + 1), 2654435761) >>> 25;
+    bits[h >> 5] |= 1 << (h & 31);
+  }
+  return bits;
+}
+const ones = v => { v -= (v >>> 1) & 0x55555555; v = (v & 0x33333333) + ((v >>> 2) & 0x33333333); return (Math.imul((v + (v >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24); };
+function sketchNear(a, b) {
+  let both = 0, total = 0;
+  for (let i = 0; i < 4; i++) { both += ones(a[i] & b[i]); total += ones(a[i]) + ones(b[i]); }
+  return total ? 2 * both / total : 1;
+}
+
+// The chorus: each moment scores by how often its lines come back (choruses return with small
+// changes, so nearly-the-same lines count as the same), whether they repeat as a run of three or
+// more, and whether they sing the title. The first 8 seconds count fully and the next 12 by half,
+// so the best part starts where the chorus does. The earliest strong peak wins, so a first chorus
+// beats a longer last one. { start, end, sure } in whole seconds, or null.
+function findHook(lrc, duration, title) {
+  const all = lrcLines(lrc);
+  if (!all.length) return null;
+  const last = Number(duration) || all[all.length - 1].t + 6;
+  const lines = [];
+  for (let i = 0; i < all.length; i++) {
+    const key = lyricKey(all[i].text);
+    if (key) lines.push({ t: all[i].t, end: i + 1 < all.length ? all[i + 1].t : Math.min(last, all[i].t + 6), key });
+  }
+  const N = lines.length;
+  if (N < 6) return null;
+  // Lines that are the same, or nearly: a cheap 128-bit sketch first, the full comparison only
+  // for lines whose sketches are close (this keeps a long song to a millisecond or two)
+  const reps = [], group = [], exact = new Map();
+  for (let i = 0; i < N; i++) {
+    const k = lines[i].key;
+    let g = exact.get(k);
+    if (g === undefined) {
+      const sk = sketch(k);
+      let bg = null;
+      g = -1;
+      for (let r = 0; r < reps.length && g < 0; r++) {
+        const rep = reps[r];
+        if (Math.abs(rep.key.length - k.length) > 0.4 * Math.max(rep.key.length, k.length) || sketchNear(rep.sk, sk) < 0.65) continue;
+        if (dice(rep.bg || (rep.bg = bigrams(rep.key)), bg || (bg = bigrams(k))) >= 0.8) g = r;
+      }
+      if (g < 0) { reps.push({ key: k, sk, bg, n: 0 }); g = reps.length - 1; }
+      exact.set(k, g);
+    }
+    group.push(g);
+    reps[g].n++;
+  }
+  const inRun = new Uint8Array(N);   // part of three or more lines that come back together
+  for (let i = 0; i < N; i++) {
+    for (let j = i + 1; j < N; j++) {
+      if (group[i] !== group[j] || (i > 0 && group[i - 1] === group[j - 1])) continue;
+      let r = 0;
+      while (j + r < N && i + r < j && group[i + r] === group[j + r]) r++;
+      if (r >= 3) for (let k = 0; k < r; k++) inRun[i + k] = inRun[j + k] = 1;
+    }
+  }
+  const tk = titleKey(title);
+  const count = i => reps[group[i]].n;
+  const sung = i => !!tk && lines[i].key.includes(tk);
+  const weight = i => Math.min((count(i) - 1) ** 2, 9) + (inRun[i] ? 2 : 0) + (sung(i) ? 4 : 0);
+  const score = i => {
+    let s = sung(i) ? 3 : 0;
+    for (let j = i; j < N && lines[j].t < lines[i].t + 20; j++) s += weight(j) * (lines[j].t < lines[i].t + 8 ? 1 : 0.5);
+    return s;
+  };
+  const cand = [];
+  for (let i = 0; i < N; i++) if (count(i) >= 2 || sung(i)) cand.push({ i, t: lines[i].t, s: score(i) });
+  if (!cand.length) return null;
+  const best = Math.max(...cand.map(c => c.s));
+  if (best < 6) return null;   // nothing stands out: no chorus to go on
+  const peaks = cand.filter(c => !cand.some(o => o !== c && Math.abs(o.t - c.t) <= 10 && (o.s > c.s || (o.s === c.s && o.t < c.t))));
+  const sure = best >= 18 ? "high" : best >= 10 ? "medium" : "low";
+  const good = peaks.filter(c => c.s >= (sure === "low" ? 0.5 : 0.7) * best);
+  const pick = good.find(c => c.t >= 15) || good[0];
+  const p = pick.i, start = Math.max(0, Math.floor(lines[p].t - 1));
+  let end = null;
+  for (let j = p; j < N; j++) {
+    const e = lines[j].end;
+    if (e - start > HOOK_MAX) break;
+    if (e - start >= 15) end = e;
+    if (e - start >= HOOK_LEN) break;
+    if (j + 1 < N && lines[j + 1].t - e >= 4 && e - start >= HOOK_MIN) { end = e; break; }   // a break after the chorus
+  }
+  end = end == null ? Math.min(start + HOOK_LEN, Math.ceil(last)) : Math.ceil(end);
+  return end > start ? { start, end, sure } : null;
+}
+
+// ---- Clips people pick: votes for where each song is best ----------------------------------------
+// A saved playlist's clips (songs with a start or an end) count toward that song's best part.
+// Times the page filled in by itself (auto: the items' positions) don't, and stay that way through
+// later saves while their times are the same.
+const CLIP_TOKEN_RE = /^([a-zA-Z0-9]{22})\$(\d+)(?:-(\d+))?$/;
+const CODE_CLIP_RE = /^([\p{Script=Han}\p{Script=Egyptian_Hieroglyphs}\p{Emoji_Presentation}]{1,6})(\d+)(?:-(\d+))?$/u;
+
+async function voteClips(db, list, items, who, auto) {
+  const skip = new Set(Array.isArray(auto) ? auto.filter(n => Number.isInteger(n) && n >= 0) : []);
+  const clips = [], codes = new Set();
+  items.split(",").forEach((token, i) => {
+    const m = token.match(CLIP_TOKEN_RE), c = !m && token.match(CODE_CLIP_RE);
+    if (m) clips.push({ track: m[1], start: Number(m[2]), end: m[3] != null ? Number(m[3]) : null, auto: skip.has(i) });
+    else if (c) { clips.push({ code: c[1], start: Number(c[2]), end: c[3] != null ? Number(c[3]) : null, auto: skip.has(i) }); codes.add(c[1]); }
+  });
+  if (codes.size) {
+    const list2 = [...codes];
+    const { results } = await db.prepare(`SELECT code, track FROM song_codes WHERE code IN (${list2.map(() => "?").join(",")})`).bind(...list2).all();
+    const track = new Map(results.map(r => [r.code, r.track]));
+    for (const c of clips) if (c.code) c.track = track.get(c.code) || null;
+  }
+  const { results: before } = await db.prepare(`SELECT track, start, "end" AS "end", auto FROM clip_votes WHERE list = ?`).bind(list).all();
+  const wasAuto = new Set(before.filter(v => v.auto).map(v => `${v.track}$${v.start}-${v.end}`));
+  const at = Date.now(), seen = new Set();
+  const writes = [db.prepare("DELETE FROM clip_votes WHERE list = ?").bind(list)];
+  for (const c of clips) {
+    if (!c.track || seen.has(c.track) || (c.end != null && c.end <= c.start)) continue;
+    seen.add(c.track);
+    const auto = c.auto || wasAuto.has(`${c.track}$${c.start}-${c.end}`);
+    writes.push(db.prepare(`INSERT INTO clip_votes (list, track, start, "end", who, auto, at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .bind(list, c.track, c.start, c.end, who, auto ? 1 : 0, at));
+  }
+  await db.batch(writes);
+}
+
+// ---- Spotify playlists and albums -----------------------------------------------------------------
+// GET /spotify/list?id=ID&type=playlist|album: a public playlist's or album's songs, read from
+// Spotify's embed page (the Web API no longer shows other people's playlists to apps like this
+// one). The embed page lists the first 100 songs.
+async function spotifyList({ url, request, env }) {
+  const type = url.searchParams.get("type") === "album" ? "album" : "playlist";
+  const id = String(url.searchParams.get("id") || "");
+  if (!ID_RE.test(id)) return json({ error: `That isn't a Spotify ${type}` }, 400);
+  if (env.DB && !(await allow(env.DB, "list:" + (await ipKey(request, env)), 120, HOUR))) {
+    return json({ error: "Too many playlists opened from here. Try again in a while." }, 429);
+  }
+  const entity = await embedEntity(type, id);
+  if (!entity) return json({ error: type === "album" ? "Spotify doesn't show this album" : "Spotify doesn't show this playlist. Is it public?" }, 404);
+  return json(spotifyListReply(type, id, entity), 200, { "Cache-Control": "public, max-age=600" });
+}
+
+// The playlist or album on its embed page: Spotify's own data for the page, with its track list
+async function embedEntity(type, id) {
+  let res;
+  try {
+    res = await fetch(`https://open.spotify.com/embed/${type}/${id}`, { headers: { "User-Agent": UA } });
+  } catch (err) {
+    return null;
+  }
+  if (!res.ok) return null;
+  const html = await res.text();
+  const m = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+  if (!m) return null;
+  try {
+    const e = JSON.parse(m[1]).props.pageProps.state.data.entity;
+    return e && Array.isArray(e.trackList) ? e : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function spotifyListReply(type, id, e) {
+  const tracks = [];
+  for (const t of e.trackList) {
+    const m = String((t && t.uri) || "").match(/^spotify:track:([A-Za-z0-9]{22})$/);
+    if (!m || tracks.some(x => x.id === m[1])) continue;
+    tracks.push({
+      id: m[1],
+      title: String(t.title || "").slice(0, 200),
+      artist: String(t.subtitle || "").slice(0, 200),
+      duration: Math.round((Number(t.duration) || 0) / 1000) || null,
+    });
+    if (tracks.length >= 100) break;
+  }
+  return { type, id, name: String(e.name || e.title || "").slice(0, 200), by: String(e.subtitle || "").slice(0, 200), image: listCover(e), tracks };
+}
+
+// The cover: the playlist's own art, else the first Spotify image the page data has
+const SPOTIFY_IMAGE_RE = /^https:\/\/(?:[a-z0-9-]+\.)*(?:scdn\.co|spotifycdn\.com)\//;
+function listCover(e) {
+  const sources = e.coverArt && Array.isArray(e.coverArt.sources) ? e.coverArt.sources : [];
+  const sized = sources.filter(s => s && SPOTIFY_IMAGE_RE.test(s.url)).sort((a, b) => (b.width || 0) - (a.width || 0));
+  const fit = sized.find(s => (s.width || 0) <= 640) || sized[0];
+  if (fit) return { url: fit.url, width: fit.width || null, height: fit.height || null };
+  const any = JSON.stringify(e).match(/https:\/\/(?:i\.scdn\.co|image-cdn-[a-z]{2}\.spotifycdn\.com)\/image\/[a-f0-9]{20,64}/);
+  return any ? { url: any[0], width: null, height: null } : null;
+}
+
+// ---- Genre charts ------------------------------------------------------------------------------
+// Two kinds, each where it is strongest:
+// - spotiky.com/charts/genre/<genre>/<country>: Apple's iTunes Store chart for one of about 50
+//   genres in one country, updated daily. Apple publishes these lists for websites to show
+//   (performance-partners.apple.com/tools). Kept 3 hours.
+// - spotiky.com/charts/tag/<tag>: any genre or scene Apple doesn't chart (nightcore, VTuber,
+//   phonk…): Last.fm's most-tagged songs for the tag. Needs LASTFM_KEY. Kept a week.
+// Both give names and artists; matchSongs() finds them on Spotify. Spotify's own genre charts are
+// only shown to people logged in at charts.spotify.com, so they can't be used.
+const LASTFM = "https://ws.audioscrobbler.com/2.0/";
+const LB_MATCH = "https://labs.api.listenbrainz.org/spotify-id-from-metadata/json";
+const ITUNES_KEEP = 3 * HOUR;
+const ITUNES_RETRY = 10 * 60 * 1000;   // sooner, when songs are left that Spotify search hasn't tried yet
+const TAG_KEEP = 7 * DAY;
+const TAG_SONGS = 50;                  // asked of Last.fm; the ones found on Spotify make the chart
+const GENRE_BUILDS_PER_HOUR = 30;      // new charts one visitor can have built in an hour
+const GENRE_CACHE = { "Cache-Control": "public, max-age=900" };
+
+// Apple's music genres people look for, grouped for the charts page: [address name, Apple's name,
+// Apple's genre ID, group]. IDs from itunes.apple.com/WebObjects/MZStoreServices.woa/ws/genres?id=34
+const ITUNES_GENRES = [
+  ["pop", "Pop", 14, "Pop and rock"], ["alternative", "Alternative", 20, "Pop and rock"], ["indie-pop", "Indie Pop", 100020, "Pop and rock"], ["indie-rock", "Indie Rock", 1004, "Pop and rock"], ["rock", "Rock", 21, "Pop and rock"], ["hard-rock", "Hard Rock", 1152, "Pop and rock"], ["metal", "Metal", 1153, "Pop and rock"], ["emo", "Emo", 100018, "Pop and rock"], ["singer-songwriter", "Singer/Songwriter", 10, "Pop and rock"],
+  ["hip-hop", "Hip-Hop/Rap", 18, "Hip-hop and R&B"], ["rnb", "R&B/Soul", 15, "Hip-hop and R&B"], ["soul", "Soul", 1143, "Hip-hop and R&B"], ["funk", "Funk", 1139, "Hip-hop and R&B"],
+  ["dance", "Dance", 17, "Dance and electronic"], ["electronic", "Electronic", 7, "Dance and electronic"], ["house", "House", 1048, "Dance and electronic"], ["techno", "Techno", 1050, "Dance and electronic"], ["drum-and-bass", "Drum & Bass", 1049, "Dance and electronic"], ["dubstep", "Dubstep", 100014, "Dance and electronic"], ["trance", "Trance", 1051, "Dance and electronic"], ["ambient", "Ambient", 1056, "Dance and electronic"],
+  ["k-pop", "K-Pop", 51, "Asia"], ["j-pop", "J-Pop", 27, "Asia"], ["anime", "Anime", 29, "Asia"], ["c-pop", "C-Pop", 1250, "Asia"], ["bollywood", "Bollywood", 1263, "Asia"], ["indian-pop", "Indian Pop", 1185, "Asia"],
+  ["latin", "Latin", 12, "Latin"], ["urbano-latino", "Urbano Latino", 1119, "Latin"], ["pop-latino", "Pop Latino", 1117, "Latin"], ["musica-mexicana", "Música Mexicana", 1123, "Latin"], ["brazilian", "Brazilian", 1122, "Latin"],
+  ["afrobeats", "Afrobeats", 100051, "Africa and the Middle East"], ["amapiano", "Amapiano", 42, "Africa and the Middle East"], ["african", "African", 1203, "Africa and the Middle East"], ["arabic", "Arabic", 1197, "Africa and the Middle East"], ["turkish", "Turkish", 1300, "Africa and the Middle East"],
+  ["french-pop", "French Pop", 50000064, "Europe"], ["german-pop", "German Pop", 50000066, "Europe"],
+  ["country", "Country", 6, "More"], ["reggae", "Reggae", 24, "More"], ["jazz", "Jazz", 11, "More"], ["blues", "Blues", 2, "More"], ["classical", "Classical", 5, "More"], ["soundtrack", "Soundtrack", 16, "More"], ["video-game", "Video Game", 100032, "More"], ["disney", "Disney", 50000063, "More"], ["christian", "Christian", 22, "More"], ["holiday", "Holiday", 8, "More"], ["kids", "Children’s Music", 4, "More"],
+];
+const itunesGenre = slug => ITUNES_GENRES.find(g => g[0] === slug) || null;
+const COUNTRY_RE = /^[a-z]{2}$/;
+
+// A tag as Last.fm keeps it: lower case, single spaces. Letters in any script, numbers, & ' + . -
+function genreTag(raw) {
+  const t = String(raw || "").normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+  return /^[\p{L}\p{N}][\p{L}\p{N} &'+.\-]{0,39}$/u.test(t) ? t : null;
+}
+
+async function genreStatus({ env }) {
+  const search = spotifySearchOn(env) ? (await spotifySearchState(env)) : "off";
+  return json({ genres: ITUNES_GENRES.map(([slug, name, , group]) => ({ slug, name, group })), tags: !!env.LASTFM_KEY, search },
+    200, { "Cache-Control": "public, max-age=300" });
+}
+
+// GET /genre?genre=k-pop&country=us: today's iTunes chart for the genre, as Spotify songs
+async function genreChart({ url, request, env }) {
+  if (!env.DB) return notSetUp();
+  const genre = itunesGenre(String(url.searchParams.get("genre") || "").toLowerCase());
+  const country = String(url.searchParams.get("country") || "").toLowerCase();
+  if (!genre) return json({ error: "Spotiky has no chart for that genre" }, 400);
+  if (!COUNTRY_RE.test(country)) return json({ error: "That isn't a country code" }, 400);
+  return keptOrBuilt(env, request, `itunes:${genre[0]}:${country}`, row => {
+    const age = Date.now() - row.built, extra = JSON.parse(row.extra || "{}");
+    return age < (extra.pending ? ITUNES_RETRY : ITUNES_KEEP);
+  }, () => buildItunes(genre, country, env));
+}
+
+// GET /tag?tag=nightcore: the songs Last.fm listeners tag with it most, as Spotify songs
+async function tagChart({ url, request, env }) {
+  if (!env.DB) return notSetUp();
+  const tag = genreTag(url.searchParams.get("tag"));
+  if (!tag) return json({ error: "That isn't a genre Spotiky can look up" }, 400);
+  const fresh = row => Date.now() - row.built < TAG_KEEP;
+  if (!env.LASTFM_KEY) {
+    const kept = await env.DB.prepare("SELECT * FROM genre_charts WHERE key = ?").bind("tag:" + tag).first();
+    return kept ? json(chartReply(kept), 200, GENRE_CACHE) : json({ error: "Charts for any genre aren't switched on yet", off: true }, 503);
+  }
+  return keptOrBuilt(env, request, "tag:" + tag, fresh, () => buildTag(tag, env));
+}
+
+// A chart from the database while fresh; else built now, unless this visitor has built too many
+// lately or the source is down, when the old one (if any) is better than nothing
+async function keptOrBuilt(env, request, key, fresh, build) {
+  const db = env.DB;
+  const kept = await db.prepare("SELECT * FROM genre_charts WHERE key = ?").bind(key).first();
+  if (kept && fresh(kept)) return json(chartReply(kept), 200, GENRE_CACHE);
+  if (!(await allow(db, "genre:" + (await ipKey(request, env)), GENRE_BUILDS_PER_HOUR, HOUR))) {
+    return kept ? json(chartReply(kept), 200, GENRE_CACHE) : json({ error: "Too many charts made from here. Try again in a while." }, 429);
+  }
+  let built;
+  try {
+    built = await build();
+  } catch (err) {
+    console.log(`Couldn't build the chart ${key}: ${err}`);
+    return kept ? json(chartReply(kept), 200, GENRE_CACHE) : json({ error: "Couldn't make this chart right now. Try again in a minute." }, 503);
+  }
+  if (built.none) return json({ error: built.none, none: true }, 404);
+  const row = { key, name: built.name, items: JSON.stringify(built.items), built: Date.now(), extra: JSON.stringify(built.extra || {}) };
+  await db.prepare(`INSERT INTO genre_charts (key, name, items, built, extra) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (key) DO UPDATE SET name = excluded.name, items = excluded.items, built = excluded.built, extra = excluded.extra`)
+    .bind(row.key, row.name, row.items, row.built, row.extra).run();
+  return json(chartReply(row), 200, GENRE_CACHE);
+}
+
+function chartReply(row) {
+  const [kind, a, b] = row.key.split(":");
+  const extra = JSON.parse(row.extra || "{}");
+  const base = { name: row.name, items: JSON.parse(row.items), built: row.built, missing: extra.missing || [], total: extra.total || 0 };
+  return kind === "itunes" ? { from: "itunes", genre: a, country: b, ...base } : { from: "lastfm", tag: row.key.slice(4), ...base };
+}
+
+async function buildItunes([slug, name, id], country, env) {
+  const res = await fetch(`https://itunes.apple.com/${country}/rss/topsongs/limit=100/genre=${id}/json`, { headers: { "User-Agent": LRCLIB_AGENT } });
+  if (res.status === 400 || res.status === 404) return { none: "Apple has no iTunes Store in that country" };
+  if (!res.ok) throw new Error(`iTunes said ${res.status}`);
+  const feed = ((await res.json().catch(() => null)) || {}).feed;
+  if (!feed) throw new Error("iTunes sent no chart");
+  const raw = feed.entry;
+  const entries = Array.isArray(raw) ? raw : raw ? [raw] : [];   // one song comes as an object, not a list
+  const label = (o, k) => String((o && o[k] && o[k].label) || "").trim().slice(0, 200);
+  const songs = entries.map((e, i) => ({ rank: i + 1, title: label(e, "im:name"), artist: label(e, "im:artist") })).filter(s => s.title && s.artist);
+  if (!songs.length) return { none: `Apple has no ${name} chart in this country today` };
+  const { ids, pending } = await matchSongs(songs, env, country);
+  return chartFrom(name, songs, ids, { pending });
+}
+
+async function buildTag(tag, env) {
+  const res = await fetch(`${LASTFM}?method=tag.gettoptracks&tag=${enc(tag)}&limit=${TAG_SONGS}&api_key=${enc(env.LASTFM_KEY)}&format=json`,
+    { headers: { "User-Agent": LRCLIB_AGENT } });
+  const data = await res.json().catch(() => null);
+  if (!data) throw new Error(`Last.fm said ${res.status}`);
+  if (data.error) {
+    if (data.error === 6) return { none: `Last.fm has no songs tagged “${tag}”` };
+    throw new Error(`Last.fm error ${data.error}: ${data.message}`);
+  }
+  const raw = data.tracks && data.tracks.track;
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];   // Last.fm sends one song as an object, not a list
+  const songs = list.map((t, i) => ({
+    rank: Number(t && t["@attr"] && t["@attr"].rank) || i + 1,
+    title: String((t && t.name) || "").trim().slice(0, 200),
+    artist: String((t && t.artist && t.artist.name) || "").trim().slice(0, 200),
+  })).filter(t => t.title && t.artist);
+  if (!songs.length) return { none: `Last.fm has no songs tagged “${tag}”` };
+  const { ids } = await matchSongs(songs, env, null);
+  const name = String((data.tracks && data.tracks["@attr"] && data.tracks["@attr"].tag) || tag).slice(0, 40);
+  const built = chartFrom(name, songs, ids, {});
+  if (!built.items.length) return { none: `Spotiky couldn't find Last.fm's “${tag}” songs on Spotify` };
+  return built;
+}
+
+// Chart rows in rank order: the songs found on Spotify, and the names of the ones that weren't
+function chartFrom(name, songs, ids, extra) {
+  const items = [], missing = [], seen = new Set();
+  songs.forEach((s, i) => {
+    if (!ids[i]) return missing.push({ rank: s.rank, title: s.title, artist: s.artist });
+    if (seen.has(ids[i])) return;
+    seen.add(ids[i]);
+    items.push({ rank: s.rank, id: ids[i], title: s.title, artist: s.artist });
+  });
+  return { name, items, extra: { ...extra, missing: missing.slice(0, 100), total: songs.length } };
+}
+
+// ---- Finding songs on Spotify by name ------------------------------------------------------------
+// In order: matches saved earlier (table song_matches), ListenBrainz's open matcher (all at once;
+// it knows most songs older than a few weeks), then Spotify's own search for what's left, when
+// SPOTIFY_SEARCH_ID and SPOTIFY_SEARCH_SECRET are set. A Worker request makes at most 50 fetches, so search
+// takes the top songs first and leaves the rest for the next build (that's "pending").
+const MATCH_KEEP = 180 * DAY;
+const MISS_RETRY = DAY;
+const SEARCH_BUDGET = 40;
+const SEARCH_AT_ONCE = 4;
+
+const fold = s => String(s || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+// plainTitle (with the lyrics code): "Love is Blind (feat. Jung Kook)" → "Love is Blind"
+// "HUNTR/X, EJAE & REI AMI" → "HUNTR/X"
+const leadArtist = a => String(a || "").split(/\s*,\s*|\s+&\s+|\s+(?:feat\.?|ft\.?|featuring|x|×|with|and)\s+/i)[0].trim() || String(a || "").trim();
+const songKey = s => `${fold(leadArtist(s.artist))}|${fold(plainTitle(s.title))}`;
+
+async function matchSongs(songs, env, country) {
+  const db = env.DB;
+  const keys = songs.map(songKey);
+  const ids = new Array(songs.length).fill(null);
+  const saved = new Map();
+  const unique = [...new Set(keys)];
+  for (let i = 0; i < unique.length; i += 90) {   // D1 takes 100 values a query
+    const part = unique.slice(i, i + 90);
+    const { results } = await db.prepare(`SELECT key, id, via, checked FROM song_matches WHERE key IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+    for (const r of results || []) saved.set(r.key, r);
+  }
+  const search = spotifySearchOn(env);
+  const now = Date.now();
+  const todo = [];
+  keys.forEach((k, i) => {
+    const r = saved.get(k);
+    if (r && r.id && now - r.checked < MATCH_KEEP) ids[i] = r.id;
+    else if (r && !r.id && now - r.checked < MISS_RETRY && (r.via === "spotify" || !search)) { /* missed lately: leave it */ }
+    else todo.push(i);
+  });
+  const found = [];   // [key, id or null, via]
+  if (todo.length) {
+    const lb = await listenBrainzIds(todo.map(i => songs[i]));
+    todo.forEach((i, j) => { if (lb[j]) { ids[i] = lb[j]; found.push([keys[i], lb[j], "listenbrainz"]); } });
+  }
+  let left = todo.filter(i => !ids[i]);
+  let pending = false;
+  if (left.length && search) {
+    const done = new Set();
+    try {
+      const token = await spotifyAccess(env);
+      let next = 0, spent = 0;
+      const worker = async () => {
+        while (next < left.length && spent < SEARCH_BUDGET) {
+          const i = left[next++];
+          const r = await spotifySearch(token, songs[i], country, () => (spent < SEARCH_BUDGET ? ++spent > 0 : false));
+          done.add(i);
+          if (r) ids[i] = r;
+          found.push([keys[i], r, "spotify"]);
+        }
+      };
+      await Promise.all(Array.from({ length: SEARCH_AT_ONCE }, worker));
+      await noteSearch(db, "ok");
+    } catch (err) {
+      if (err instanceof SearchStop) await noteSearch(db, err.state);
+      else throw err;
+    }
+    pending = left.some(i => !done.has(i));
+    left = left.filter(i => !done.has(i));
+  }
+  for (const i of left) found.push([keys[i], null, "listenbrainz"]);
+  const latest = new Map(found.map(f => [f[0], f]));   // one row a song
+  const writes = [...latest.values()].map(([k, id, via]) => db.prepare(`INSERT INTO song_matches (key, id, via, checked) VALUES (?, ?, ?, ?)
+    ON CONFLICT (key) DO UPDATE SET id = excluded.id, via = excluded.via, checked = excluded.checked`).bind(k, id, via, now));
+  for (let i = 0; i < writes.length; i += 50) await db.batch(writes.slice(i, i + 50));
+  // a song found later in the list counts for the same song elsewhere in it
+  const byKey = new Map(keys.map((k, i) => [k, ids[i]]).filter(([, id]) => id));
+  keys.forEach((k, i) => { if (!ids[i] && byKey.has(k)) ids[i] = byKey.get(k); });
+  return { ids, pending };
+}
+
+// Spotify IDs for songs known by artist and title, from ListenBrainz in one request
+async function listenBrainzIds(songs) {
+  const rows = songs.map(s => ({ artist_name: s.artist, release_name: "x", track_name: s.title }));   // it wants an album, but finds songs without one
+  const first = r => (r && Array.isArray(r.spotify_track_ids) && ID_RE.test(r.spotify_track_ids[0] || "")) ? r.spotify_track_ids[0] : null;
+  const key = (a, t) => `${fold(a)}\u0000${fold(t)}`;
+  try {
+    const res = await fetch(LB_MATCH, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": LRCLIB_AGENT }, body: JSON.stringify(rows) });
+    if (!res.ok) return rows.map(() => null);
+    const out = await res.json();
+    if (!Array.isArray(out)) return rows.map(() => null);
+    const found = new Map(out.filter(r => r && first(r)).map(r => [key(r.artist_name, r.track_name), first(r)]));
+    // matched by name; if the answer names songs differently but has one row per song, by place
+    return rows.map((r, i) => found.get(key(r.artist_name, r.track_name)) || (out.length === rows.length ? first(out[i]) : null));
+  } catch (err) {
+    console.log(`ListenBrainz matching failed: ${err}`);
+    return rows.map(() => null);
+  }
+}
+
+// ---- Spotify search (client credentials) ---------------------------------------------------------
+class SearchStop extends Error {
+  constructor(state) { super(state); this.state = state; }
+}
+const searchApp = env => {
+  const id = String(env.SPOTIFY_SEARCH_ID || "").trim(), secret = String(env.SPOTIFY_SEARCH_SECRET || "").trim();
+  return /^[0-9a-f]{32}$/i.test(id) && secret ? { id, secret } : null;
+};
+const spotifySearchOn = env => !!searchApp(env);
+let searchToken = null;   // { app, value, until }, kept while this Worker instance lives
+
+async function spotifyAccess(env) {
+  const { id, secret } = searchApp(env);
+  const app = `${id}:${secret}`;   // a new secret means a new sign-in
+  if (searchToken && searchToken.app === app && searchToken.until > Date.now() + 60000) return searchToken.value;
+  const res = await fetch(`${SPOTIFY_ACCOUNTS}/api/token`, {
+    method: "POST",
+    headers: { "Authorization": "Basic " + btoa(`${id}:${secret}`), "Content-Type": "application/x-www-form-urlencoded" },
+    body: "grant_type=client_credentials",
+  });
+  if (!res.ok) throw new SearchStop(res.status === 400 || res.status === 401 ? "bad secret" : `refused ${res.status}`);
+  const data = await res.json();
+  searchToken = { app, value: data.access_token, until: Date.now() + (Number(data.expires_in) || 3600) * 1000 };
+  return searchToken.value;
+}
+
+// The Spotify ID for a song, or null. First a search with artist and title as fields, which Spotify
+// matches against its own spellings of the artist, so then the title alone has to match; then a
+// plain search, where the artist has to match too. An artist in another script (Official髭男dism is
+// OFFICIAL HIGE DANDISM to Spotify) may still miss both: then the title alone, which must match
+// exactly and be long enough not to be some other song's. Names come back in the country's language
+// where it isn't written in Latin letters, the way Apple's chart for that country spells them.
+const SEARCH_LANGS = { jp: "ja", kr: "ko", tw: "zh-TW", hk: "zh-HK", th: "th", sa: "ar", ae: "ar", eg: "ar", il: "he", gr: "el", ua: "uk", by: "ru", bg: "bg" };
+const notLatin = s => /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(String(s || ""));
+
+async function spotifySearch(token, song, country, spend) {
+  const title = plainTitle(song.title), artist = leadArtist(song.artist);
+  const queries = [[`track:${title} artist:${artist}`, "title"], [`${title} ${artist}`, "both"]];
+  if (notLatin(artist) && notLatin(title) && fold(title).length >= 4) queries.push([`track:${title}`, "exact"]);
+  const lang = country && SEARCH_LANGS[country];
+  for (const [q, need] of queries) {
+    if (!spend()) return null;
+    const res = await fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: "track", limit: "5", ...(country ? { market: country.toUpperCase() } : {}) })}`,
+      { headers: { "Authorization": `Bearer ${token}`, ...(lang ? { "Accept-Language": lang } : {}) } });
+    if (res.status === 429) throw new SearchStop("busy");
+    if (res.status === 401) { searchToken = null; throw new SearchStop("token expired"); }
+    if (res.status === 403) throw new SearchStop("refused 403");
+    if (!res.ok) throw new SearchStop(`refused ${res.status}`);
+    const data = await res.json().catch(() => null);
+    const tracks = (data && data.tracks && Array.isArray(data.tracks.items)) ? data.tracks.items : [];
+    const id = bestTrack(tracks, title, song.artist, need);
+    if (id) return id;
+  }
+  return null;
+}
+
+// need: "title" (the title matches), "both" (title and an artist), "exact" (the title, letter for letter)
+function bestTrack(tracks, title, artists, need) {
+  const want = fold(title), names = String(artists || "").split(/\s*,\s*|\s+&\s+|\s+(?:feat\.?|ft\.?|featuring|x|×|with|and)\s+/i).map(fold).filter(Boolean);
+  let best = null, bestScore = 0;
+  for (const t of tracks) {
+    if (!t || !ID_RE.test(t.id || "")) continue;
+    const got = fold(plainTitle(t.name));
+    const near = got && want && (got.startsWith(want) || want.startsWith(got)) && Math.min(got.length, want.length) / Math.max(got.length, want.length) >= 0.6;
+    const sameTitle = got === want ? 1 : near && need !== "exact" ? 0.9 : 0;
+    if (!sameTitle) continue;
+    const artistOk = (t.artists || []).some(a => { const n = fold(a && a.name); return n && names.some(w => w === n || (w.length >= 3 && n.length >= 3 && (w.includes(n) || n.includes(w)))); });
+    if (need === "both" && !artistOk) continue;
+    const score = sameTitle + (artistOk ? 1 : 0);
+    if (score > bestScore) { best = t.id; bestScore = score; }   // ties keep Spotify's own order
+  }
+  return best;
+}
+
+// Whether search works, as the last build found it; asked of Spotify when nothing is known
+async function noteSearch(db, state) {
+  await db.prepare(`INSERT INTO genre_charts (key, name, items, built, extra) VALUES ('~search', ?, '[]', ?, '{}')
+    ON CONFLICT (key) DO UPDATE SET name = excluded.name, built = excluded.built`).bind(state, Date.now()).run();
+}
+async function spotifySearchState(env) {
+  if (!env.DB) return "unknown";
+  const row = await env.DB.prepare("SELECT name, built FROM genre_charts WHERE key = '~search'").first().catch(() => null);
+  if (row && Date.now() - row.built < 6 * HOUR) return row.name;
+  try {
+    const token = await spotifyAccess(env);
+    const id = await spotifySearch(token, { title: "Bohemian Rhapsody", artist: "Queen" }, "us", () => true);
+    const state = id ? "ok" : "no results";
+    await noteSearch(env.DB, state);
+    return state;
+  } catch (err) {
+    const state = err instanceof SearchStop ? err.state : "unknown";
+    await noteSearch(env.DB, state).catch(() => {});
+    return state;
+  }
+}
+
 // ---- Song details ------------------------------------------------------------------------
 
 // Up to 8 songs to describe: a song ID, or a playlist's songs (codes looked up)
@@ -2197,6 +2998,7 @@ const PREVIEW_BOTS = /bot|crawl|spider|preview|externalhit|facebot|whatsapp|tele
 const BOT_WAIT = 4000, PERSON_WAIT = 700;   // milliseconds; Discord gives a whole preview 10 seconds
 const MAKER_CARD = { type: "website", title: "Make a playlist on Spotiky", description: "Line up songs and clips, then share them as one link." };
 const ACCOUNT_CARD = { type: "website", title: "Your Spotiky collection", description: "Your playlists, the codes you named and your clips." };
+const CHARTS_CARD = { type: "website", title: "Spotiky charts", description: "The songs everyone's playing, each at its best part." };
 // The collection page's sleeve colors, so a playlist's preview matches its sleeve
 const SLEEVES = ["#2b4c7e", "#7a2e3b", "#1f5c4a", "#5b3a82", "#b8532c", "#233d3f", "#8a6d1f", "#2f2f2f", "#3e5f8a", "#6b4f3a", "#1d4b2c", "#4a2545"];
 // …and their record labels, the color of a profile's picture
@@ -2261,11 +3063,23 @@ function pageRoute(url) {
   if (/^\/account\/?$/i.test(path)) return { kind: "page", card: ACCOUNT_CARD };
   const at = path.match(/^\/@([a-z0-9._]{3,20})\/?$/i);
   if (at) return { kind: "profile", handle: at[1].toLowerCase() };
+  if (/^\/charts\/?$/i.test(path)) return { kind: "page", card: CHARTS_CARD };
+  const genre = path.match(/^\/charts\/genre\/([a-z0-9-]{1,40})(?:\/([a-z]{2}))?\/?$/i);
+  if (genre && itunesGenre(genre[1].toLowerCase())) return { kind: "genre", genre: itunesGenre(genre[1].toLowerCase()), country: (genre[2] || "").toLowerCase() };
+  const tagged = path.match(/^\/charts\/(?:tag|genre)\/([^/]{1,120})\/?$/i);   // /charts/genre/<not an Apple genre> is a tag too
+  if (tagged) {
+    const tag = genreTag(tagged[1].replace(/\+/g, " "));
+    return tag ? { kind: "tag", tag } : null;
+  }
+  const chart = path.match(/^\/charts\/([a-z0-9-]{1,80})\/?$/);
+  if (chart) return { kind: "chart", slug: chart[1] };
+  const album = path.match(/^\/album\/([a-zA-Z0-9]{22})\/?$/);   // open.spotify.com/album/ID with f→k
+  if (album) return { kind: "spotify", type: "album", id: album[1] };
   const pl = path.match(/^\/playlist(?:\/(.*))?$/i);
   if (pl) {
     const list = (pl[1] || "").replace(/\/+$/, "");
     if (!list) return { kind: "page", card: MAKER_CARD };
-    if (/^[a-zA-Z0-9]{22}$/.test(list)) return null;   // a Spotify playlist's own ID: not playable on Spotiky yet
+    if (/^[a-zA-Z0-9]{22}$/.test(list)) return { kind: "spotify", type: "playlist", id: list };   // a Spotify playlist's own ID
     const link = list.match(PLAYLIST_LINK_RE);
     if (link) return { kind: "list", id: link[1].toLowerCase(), label: link[2] };
     const pieces = listPieces(list);
@@ -2309,6 +3123,9 @@ async function previewFor(route, env) {
   const db = env.DB;
   if (route.kind === "page") return route.card;
   if (route.kind === "track") return trackCard(route, null, db);
+  if (route.kind === "spotify") return spotifyListCard(route);
+  if (route.kind === "chart") return chartCard(route.slug);
+  if (route.kind === "genre" || route.kind === "tag") return genreCard(route, db);
   if (!db) throw new Error("No database");
   if (route.kind === "code") {
     const id = await trackForCode(db, route.code);
@@ -2388,8 +3205,68 @@ async function profileCard(db, handle) {
 }
 
 // While the song details are still on their way, a card that needs none of them
+// spotiky.com/playlist/<Spotify ID> and /album/<ID>: a Spotify playlist or album, each song at its best part
+async function spotifyListCard({ type, id }) {
+  const e = await embedEntity(type, id);
+  if (!e) return null;
+  const list = spotifyListReply(type, id, e);
+  const n = list.tracks.length;
+  const first = list.tracks.slice(0, 3).map(t => t.title).filter(Boolean).join(", ");
+  return {
+    type: type === "album" ? "music.album" : "music.playlist",
+    title: list.name ? `${list.name}, the best parts` : "The best parts of a Spotify " + type,
+    description: [`${n} ${n === 1 ? "song" : "songs"}, each at its best part`, first].filter(Boolean).join(" · "),
+    image: list.image ? { ...list.image, alt: `Cover of ${list.name || "the " + type}` } : null,
+    color: GREEN,
+  };
+}
+
+// spotiky.com/charts/<slug>: the chart's own file, served with the site
+async function chartCard(slug) {
+  const res = await fetch(`${SITE}/charts/${slug}.json?_=${Date.now().toString(36)}`);
+  if (!res.ok) return null;
+  const chart = await res.json().catch(() => null);
+  if (!chart || typeof chart.title !== "string") return null;
+  const songs = Array.isArray(chart.items) ? chart.items : [];
+  const top = songs.slice(0, 3).map(s => s && s.title).filter(Boolean).join(", ");
+  const cover = songs[0] && ID_RE.test(songs[0].id || "") ? await songDetails(songs[0].id).catch(() => null) : null;
+  return {
+    type: "music.playlist",
+    title: text(chart.title, 120),
+    description: text(chart.blurb || "", 160) || [`${songs.length} songs, each at its best part`, top].filter(Boolean).join(" · "),
+    image: cover && cover.image ? { ...cover.image, alt: `Cover art for ${cover.title}` } : null,
+    color: GREEN,
+  };
+}
+
+// spotiky.com/charts/genre/<genre>/<country> and /charts/tag/<tag>: the chart as it was last built
+const countryName = code => { try { return new Intl.DisplayNames(["en"], { type: "region" }).of(code.toUpperCase()); } catch (err) { return code.toUpperCase(); } };
+function genreTitle(route) {
+  if (route.kind === "tag") return `Top ${route.tag} songs`;
+  return `Top ${route.genre[1]} songs` + (route.country ? ` in ${countryName(route.country)}` : "");
+}
+async function genreCard(route, db) {
+  const key = route.kind === "tag" ? "tag:" + route.tag : route.country ? `itunes:${route.genre[0]}:${route.country}` : null;
+  const row = key && db ? await db.prepare("SELECT * FROM genre_charts WHERE key = ?").bind(key).first() : null;
+  if (!row) return fallbackCard(route);
+  const items = JSON.parse(row.items);
+  const cover = items[0] ? await songDetails(items[0].id).catch(() => null) : null;
+  const what = route.kind === "tag" ? `${items.length} songs Last.fm listeners tag ${row.name}` : `${items.length} songs from today’s iTunes chart`;
+  return {
+    type: "music.playlist",
+    title: `${route.kind === "tag" ? `Top ${row.name} songs` : genreTitle(route)}, the best parts`,
+    description: [`${what}, each at its best part`, items.slice(0, 3).map(i => i.title).join(", ")].filter(Boolean).join(" · "),
+    image: cover && cover.image ? { ...cover.image, alt: `Cover art for ${cover.title}` } : null,
+    color: GREEN,
+  };
+}
+
 function fallbackCard(route) {
   if (route.kind === "page") return route.card;
+  if (route.kind === "tag") return { type: "music.playlist", title: `${genreTitle(route)}, the best parts`, description: "The songs Last.fm listeners tag this genre most, each at its best part.", color: GREEN };
+  if (route.kind === "genre") return { type: "music.playlist", title: `${genreTitle(route)}, the best parts`, description: "Today’s iTunes chart for the genre, each song at its best part.", color: GREEN };
+  if (route.kind === "spotify") return { type: "music.playlist", title: `The best parts of a Spotify ${route.type}`, description: "Each song plays from its best part.", color: GREEN };
+  if (route.kind === "chart") return { type: "music.playlist", title: "A Spotiky chart", description: "The songs everyone's playing, each at its best part.", color: GREEN };
   if (route.kind === "profile") return { type: "profile", title: `@${route.handle} on Spotiky`, description: "Playlists and clips on Spotiky.", color: GREEN };
   if (route.kind === "track" || route.kind === "code") {
     return { type: "music.song", title: "Play this song on Spotiky", description: [clipText(route.start, route.end), route.code].filter(Boolean).join(" · "), color: GREEN };

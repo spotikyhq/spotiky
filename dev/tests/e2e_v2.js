@@ -77,6 +77,10 @@ const short = s => String(s).split(ID).join('ID').split(ID1).join('ID1').split(I
     const u = route.request().url();
     if (u.startsWith('https://open.spotify.com/embed/iframe-api')) return route.fulfill({ contentType: 'application/javascript', body: FAKE_API });
     if (u.startsWith(base)) return route.continue();
+    if (u.includes('spotiky-preview/spotify/list') || u.includes('workers.dev/spotify/list')) {   // Spotify won't show these (private)
+      const type = new URL(u).searchParams.get('type') || 'playlist';
+      return route.fulfill({ status: 404, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ error: `Spotify doesn't show this ${type}. Is it public?` }) });
+    }
     if (u.includes('spotiky-preview')) {
       const id = new URL(u).searchParams.get('id') || '';
       return route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ name: 'Song ' + id.slice(0, 3), preview_url: null }) });
@@ -247,8 +251,10 @@ const short = s => String(s).split(ID).join('ID').split(ID1).join('ID1').split(I
   }
   {
     const page = await open(`/playlist/${SPL}`);
-    check(await page.isVisible('#spotifyPlaylistNotice') && await page.getAttribute('#spotifyPlaylistLink', 'href') === `https://open.spotify.com/playlist/${SPL}`
-      && (await page.$$('#rows .row')).length === 1, 'a real Spotify playlist ID gets the "not supported yet" note + Open on Spotify');
+    await page.waitForFunction(() => /Is it public/.test(document.getElementById('sourceHead').textContent), null, { timeout: 5000 }).catch(() => {});
+    check(await page.isVisible('#sourceHead') && await page.getAttribute('#sourceHead a', 'href') === `https://open.spotify.com/playlist/${SPL}`
+      && /Is it public/.test(await page.textContent('#sourceHead')) && (await page.$$('#rows .row')).length === 1,
+      'a real Spotify playlist ID opens it; one Spotify won’t show says so, with Open on Spotify');
     await page.close();
   }
 
@@ -290,11 +296,16 @@ const short = s => String(s).split(ID).join('ID').split(ID1).join('ID1').split(I
     check(await clipboard(page) === `https://spotiky.com/playlist/${ID2}$83-105,${ID3}$83,${ID4}$60`, `Copy link copies the playlist -> ${short(await clipboard(page))}`);
     await page.click('#rows .row:last-child input.song');
     await page.keyboard.type(`https://open.spotify.com/playlist/${SPL}?si=x`);
+    await wait(400);
     let bad = await page.$eval('#rows .row:last-child .info', e => [e.className, e.textContent]);
-    check(bad[0].includes('bad') && bad[1].startsWith("That's a Spotify playlist link"), 'a Spotify playlist link in a row gets flagged');
+    check(bad[0].includes("bad") && /^Spotify doesn.t show this playlist/.test(bad[1]), `a Spotify playlist link in a row opens it, or says why not: "${bad[1]}" (${bad[0]})`);
     await page.fill('#rows .row:last-child input.song', 'https://open.spotify.com/album/1A2GTWGtFfWp7KSQTwWOyo');
+    await wait(400);
     bad = await page.$eval('#rows .row:last-child .info', e => e.textContent);
-    check(bad === 'Only song links work here', 'an album link gets flagged');
+    check(/^Spotify doesn't show this album/.test(bad), `an album link too: "${bad}"`);
+    await page.fill('#rows .row:last-child input.song', 'https://open.spotify.com/artist/1A2GTWGtFfWp7KSQTwWOyo');
+    bad = await page.$eval('#rows .row:last-child .info', e => e.textContent);
+    check(bad === 'Songs, playlists and albums work here', 'an artist link gets flagged');
     await page.close();
   }
   {
@@ -306,7 +317,7 @@ const short = s => String(s).split(ID).join('ID').split(ID1).join('ID1').split(I
     const p = await pathNow(page);
     const page2 = await open(`/playlist/${ID1}$0`);
     const r = await page2.$$eval('#rows input.song', els => els.map(e => e.value));
-    check(p === `/track/${ID1}` && await page.textContent('#playBtn') === 'Play' && r[0] === ID1 && await page2.isHidden('#spotifyPlaylistNotice'),
+    check(p === `/track/${ID1}` && await page.textContent('#playBtn') === 'Play' && r[0] === ID1 && await page2.isHidden('#sourceHead'),
       `one song is a song: its address is ${short(p)}; an older one-song playlist link (/playlist/ID1$0) still opens as that song`);
     const page4 = await open('/playlist');
     await page4.click('#rows input.song');

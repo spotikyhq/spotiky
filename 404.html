@@ -251,6 +251,65 @@
     .code-card .copy-discord:hover { background: none; color: #fff; text-decoration: underline; }
     .code-card .copy-discord:disabled { opacity: 0.45; cursor: default; text-decoration: none; }
 
+    /* Where a list came from: a Spotify playlist or album, or a chart and how it's made */
+    .source-head { margin: 0 0 14px; padding: 14px; background: #181818; border-radius: 12px; }
+    .source-head h2 { font-size: 1.15rem; margin: 0 0 4px; line-height: 1.3; overflow-wrap: anywhere; }
+    .source-head p { margin: 0 0 6px; font-size: 0.85rem; color: #b3b3b3; }
+    .source-head a { color: #1DB954; font-weight: 600; text-decoration: none; }
+    .source-head > a { font-size: 0.85rem; }
+    .source-head a:hover { text-decoration: underline; }
+    .source-head details { font-size: 0.8rem; color: #9a9a9a; margin-top: 8px; }
+    .source-head summary { cursor: pointer; color: #b3b3b3; }
+    .source-head details p, .source-head details ul { font-size: 0.8rem; color: #9a9a9a; margin: 6px 0 0; }
+    .source-head ul { padding-left: 18px; }
+    .chart-list { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+    .chart-list a { display: block; padding: 12px 14px; background: #222; border-radius: 10px; color: #fff; text-decoration: none; }
+    .chart-list a:hover { background: #2a2a2a; text-decoration: none; }
+    .source-head .chart-list { padding-left: 0; }
+    .chart-list .chart-blurb { display: block; color: #9a9a9a; font-size: 0.8rem; font-weight: 400; margin-top: 2px; }
+    .source-head h3 { font-size: 0.95rem; margin: 18px 0 8px; color: #fff; }
+    .source-head select { width: 100%; padding: 10px; border-radius: 8px; border: none; background: #282828; color: #fff; font: inherit; font-size: 16px; }
+    .country-charts:empty { display: none; }
+    .chart-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chart-chips a { padding: 6px 12px; border-radius: 999px; background: #222; color: #fff; font-size: 0.85rem; }
+    .chart-chips a:hover { background: #2e2e2e; text-decoration: none; }
+    .chart-country { margin: 4px 0 10px; }
+    .genre-groups { margin-top: 8px; }
+    .genre-group { margin: 0 0 10px; }
+    .genre-group-name { display: block; font-size: 0.75rem; color: #9a9a9a; margin: 0 0 5px; }
+    .chart-country select { width: auto; max-width: 100%; }
+    .missing-list { font-size: 0.8rem; color: #9a9a9a; max-height: 14em; overflow: auto; }
+    .genre-form { display: flex; gap: 6px; margin: 10px 0 0; }
+    .genre-form input { flex: 1; min-width: 0; margin: 0; padding: 10px; border-radius: 8px; border: none; background: #282828; color: #fff; font: inherit; font-size: 16px; }
+    .genre-form button { width: auto; padding: 10px 16px; margin: 0; }
+    .source-head .small-note { font-size: 0.75rem; color: #8a8a8a; margin: 8px 0 0; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    body.charts-index #rows, body.charts-index #rowsHead, body.charts-index #bestBtn, body.charts-index #playBtn,
+    body.charts-index #plControls, body.charts-index #playerBlock, body.charts-index .actions, body.charts-index #editorHint { display: none !important; }
+    /* Best parts: one tap starts every song at its chorus; each says where its times came from */
+    .best-btn { display: block; width: auto; margin: 0 0 10px; padding: 4px 2px; background: none; color: #1DB954; font-size: 0.85rem; font-weight: 600; }
+    .best-btn:hover { background: none; text-decoration: underline; }
+    .best-btn:disabled { color: #6a6a6a; cursor: default; text-decoration: none; }
+    .row .info.hint { color: #7a7a7a; }
+    .link-btn { display: inline; width: auto; margin: 0; padding: 0; background: none; color: #1DB954; font: inherit; font-weight: 600; cursor: pointer; }
+    .link-btn:hover { background: none; text-decoration: underline; }
+    .link-btn:focus-visible { outline: 2px solid #1DB954; border-radius: 3px; }
+    /* Your listening history: drop Spotify's data download, pick a time and how many songs */
+    .history .drop { display: block; border: 1px dashed #3a3a3a; border-radius: 10px; padding: 18px 12px; text-align: center; color: #b3b3b3; font-size: 0.85rem; cursor: pointer; }
+    .history .drop:hover, .history .drop.over { border-color: #1DB954; color: #fff; }
+    .history .drop:focus-within { outline: 2px solid #1DB954; }
+    .history input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .history ol { font-size: 0.8rem; color: #9a9a9a; margin: 4px 0 12px; padding-left: 18px; }
+    .history p { font-size: 0.85rem; color: #b3b3b3; margin: 0 0 8px; }
+    .history .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 4px; }
+    .history label { margin: 0 0 4px; }
+    .history select { width: 100%; padding: 10px; border-radius: 8px; border: none; background: #282828; color: #fff; font: inherit; font-size: 16px; }
+    .history .found { color: #cfe9d6; }
+    .history .bad { color: #f15e6c; }
+    .history .small-note { font-size: 0.75rem; color: #8a8a8a; margin: 10px 0 0; }
+    .history a { color: #1DB954; font-weight: 600; text-decoration: none; }
+    .history a:hover { text-decoration: underline; }
+
     /* Phones: a little less around the edges, so the player fits under Play (last, so it wins) */
     @media (max-width: 480px) {
       body { padding: 14px 16px 28px; }
@@ -280,6 +339,9 @@
 
   <div class="top-notes" id="editorHint">
     <p>Paste a song link or a Spotiky code and set where it starts and ends. Add more songs to make a playlist.</p>
+    <p>Paste a whole Spotify playlist or album, like your Wrapped <i>Your Top Songs 2026</i>, and every song starts at its best part.
+      Or <button class="link-btn" type="button" onclick="openHistory()">make one from your listening history</button>,
+      or play the <a href="/charts">charts</a>.</p>
     <p>Log into Spotify in this browser for full songs; otherwise you'll hear a preview.</p>
     <details class="formats-more">
       <summary>Link formats</summary>
@@ -288,17 +350,18 @@
         <dt>Clip</dt><dd><code>open.spotiky.com/track/ID$1:23-1:45</code></dd>
         <dt>Code</dt><dd><code>spotiky.com/夜光1:23-1:45</code></dd>
         <dt>Playlist</dt><dd><code>spotiky.com/playlist/ID1$83,夜光1:23-1:45,ID3</code></dd>
+        <dt>Spotify playlist</dt><dd><code>open.spotiky.com/playlist/ID</code> (or <code>/album/ID</code>)</dd>
       </dl>
     </details>
   </div>
 
+  <!-- Your most-played songs from Spotify's data download, read on this device -->
+  <div id="historyPanel" class="share history" hidden></div>
+
   <!-- The page is one list: a single song plays, copies and shares as a song; two or more as a playlist -->
   <section id="playlistView">
-    <div id="spotifyPlaylistNotice" class="notice" hidden>
-      <strong>Spotify playlist links aren't supported yet</strong>
-      They're coming in a later version. For now, paste the songs' links below, or open the playlist on Spotify.
-      <br><a id="spotifyPlaylistLink" target="_blank" rel="noopener">Open on Spotify</a>
-    </div>
+    <!-- Where this list came from: a Spotify playlist or album, or a chart (with how it's made) -->
+    <section id="sourceHead" class="source-head" hidden></section>
 
     <div id="draftBar" class="owner-bar draft-bar" hidden>
       <span id="draftText"></span>
@@ -316,6 +379,7 @@
     </div>
     <div class="rows-head" id="rowsHead" hidden><div class="label">Songs</div><span class="pl-count" id="plCount"></span></div>
     <div id="rows"></div>
+    <button id="bestBtn" class="best-btn" type="button" hidden onclick="findBestParts()">Find the best parts</button>
 
     <button id="playBtn" onclick="playAll()">Play</button>
     <div class="pair" id="plControls" hidden>
@@ -960,12 +1024,11 @@
       if (!s) return null;
       const link = parsePlaylistLink(s);   // a playlist's short link: its songs come in once it's looked up
       if (link) return { list: link.id, label: link.label, id: null, start: 0, end: null };
-      if (/\/playlist\/|^spotify:playlist:/i.test(s)) {
-        if (spotikyList(s)) return { error: 'Paste a Spotiky playlist link to add its songs' };   // typed out by hand
-        return { error: "That's a Spotify playlist link. Those are coming in a later version, so paste its songs' links for now." };
-      }
-      if (/\/(?:album|artist|episode|show)\/|^spotify:(?:album|artist|episode|show):/i.test(s)) {
-        return { error: 'Only song links work here' };
+      const sp = spotifyListIn(s);         // a Spotify playlist or album: its songs come in the same way
+      if (sp) return { list: `sp-${sp.type}-${sp.id}`, label: '', spotify: sp, id: null, start: 0, end: null };
+      if (/\/playlist\/|^spotify:playlist:/i.test(s)) return { error: 'Paste a Spotiky playlist link to add its songs' };   // typed out by hand
+      if (/\/(?:artist|episode|show)\/|^spotify:(?:artist|episode|show):/i.test(s)) {
+        return { error: 'Songs, playlists and albums work here' };
       }
       const coded = parseCodeText(s);
       if (coded) {
@@ -1083,9 +1146,10 @@
       const text = input.value;
       const parsed = parseItem(text);
       row.classList.toggle('empty', !text.trim());
-      info.classList.toggle('bad', !!(parsed && parsed.error));
       const key = songKey(parsed);
-      if (key && key === row.songKey && row.item) {   // the same song: only its times changed
+      const same = !!(key && key === row.songKey && row.item);
+      info.classList.toggle('bad', !!(parsed && parsed.error) || (same && !!row.item.missing));   // a failed look-up stays failed
+      if (same) {   // the same song: only its times changed
         syncTimes(row);
         return;
       }
@@ -1095,11 +1159,14 @@
       row.songKey = key;
       row.item = parsed && !parsed.error ? parsed : null;
       row.meta = null;
+      row.hook = null;
+      info.classList.remove('hint');
       clearRowSong(row);
       info.textContent = parsed && parsed.error ? parsed.error : '';
       if (row.item) {
         syncTimes(row);
-        if (row.item.list) lookupRowList(row, row.item);
+        if (row.item.spotify) lookupRowSpotify(row, row.item);
+        else if (row.item.list) lookupRowList(row, row.item);
         else if (row.item.code) lookupRowCode(row, row.item);
         else showRowSong(row, row.item);
       }
@@ -1268,6 +1335,7 @@
     function onTimesInput(row) {
       if (share && !share.playlist) closeShare();
       syncTimes(row);
+      if (row.hook) forgetHook(row);
       onRowsChanged();
     }
     // Leaving a time box writes it the usual way: 83 -> 1:23
@@ -1449,6 +1517,7 @@
 
     // The address bar: the song's own link for one song, the playlist's for more
     function currentPath() {
+      if (fromOrigin()) return origin.path;
       if (!songMode()) return currentListPath();
       const it = songRows()[0] && songRows()[0].item;
       return it && (it.id || it.code) ? songPath(it) : '/';
@@ -1469,12 +1538,14 @@
     function refreshLayout() {
       rowsEl.classList.toggle('single', rowsEl.children.length === 1);
       updateMode();
+      updateBestBtn();
     }
     const readyText = () => !currentItems().length ? 'Player ready – paste a song link'
       : songMode() ? 'Player ready – press Play' : 'Player ready – press Play playlist';
 
     // A saved playlist keeps its short link until its songs change
     function currentListPath() {
+      if (fromOrigin()) return origin.path;
       const path = playlistPath(currentItems());
       return listLink && !listChanged() ? `/playlist/${listLink.id}${listLink.label}` : path;
     }
@@ -1605,6 +1676,10 @@
         setStatus('Looking up codes…');
         await waitForRowLookups();
       }
+      if (bestRun) {
+        setStatus('Finding the best parts…');
+        await Promise.race([bestRun, new Promise(r => setTimeout(r, BEST_WAIT_MS))]);
+      }
       const entries = [...rowsEl.children].filter(r => r.item && r.item.id).map(r => ({ row: r, item: r.item }));
       if (!entries.length) {
         setStatus("None of these codes has a song yet");
@@ -1655,6 +1730,10 @@
     }
 
     async function playSong() {
+      if (bestRun) {   // its best part is on its way
+        setStatus('Finding the best part…');
+        await Promise.race([bestRun, new Promise(r => setTimeout(r, BEST_WAIT_MS))]);
+      }
       const row = await readySong();
       if (!row) return;
       const it = row.item;
@@ -1746,17 +1825,736 @@
       showReplay('↺ Replay playlist', () => playPlaylist(0));
     }
 
+    // ---- Best parts: each song starts where it's best ---------------------------------------------
+    // The Worker says where (GET /hook): where people clip the song, its chorus from synced lyrics,
+    // or a guess. Only songs without times get one, three at a time, and times typed by hand win.
+    const BEST_WAIT_MS = 8000;   // Play waits this long for best parts still being found
+    const hookCache = new Map();
+    let bestRun = null;
+
+    function hookFor(id) {
+      if (!hookCache.has(id)) {
+        const p = (async () => {
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const { ok, status, data } = await getWorker('/hook?id=' + id);
+            if (ok && Number.isFinite(data.start) && Number.isFinite(data.end) && data.end > data.start) return data;
+            if (status === 429) return { tooMany: true };
+            if (status !== 503 || attempt === 2) return null;
+            await new Promise(r => setTimeout(r, Math.min(Number(data.retry) || 15, 30) * 1000));   // the lyrics service asked to wait
+          }
+          return null;
+        })();
+        hookCache.set(id, p);
+        p.then(h => { if (!h || h.tooMany) hookCache.delete(id); });   // ask again another time
+      }
+      return hookCache.get(id);
+    }
+
+    const needsHook = r => !!(r.item && r.item.id && !r.item.missing && !r.item.start && r.item.end == null);
+
+    function findBestParts(rows) {
+      if (bestRun) return bestRun;
+      bestRun = (async () => {
+        if ([...rowsEl.children].some(r => r.item && !r.item.id && !r.item.missing && r.item.lookup)) await waitForRowLookups();
+        const todo = (rows || [...rowsEl.children]).filter(r => r.isConnected && needsHook(r));
+        if (!todo.length) return;
+        let done = 0, found = 0, tooMany = false;
+        const say = () => setStatus(`Finding the best parts… ${done} of ${todo.length}`);
+        say();
+        const queue = todo.slice();
+        const next = async () => {
+          while (queue.length && !tooMany) {
+            const row = queue.shift(), item = row.item;
+            const h = await hookFor(item.id);
+            done++;
+            if (h && h.tooMany) { tooMany = true; break; }
+            if (h && row.item === item && row.isConnected && needsHook(row)) { applyHook(row, h); found++; }
+            say();
+          }
+        };
+        await Promise.all([next(), next(), next()]);
+        onRowsChanged();
+        const songs = [...rowsEl.children].filter(r => r.item && r.item.id && !r.item.missing);
+        const timed = songs.filter(r => r.item.start || r.item.end != null).length;
+        setStatus(tooMany ? 'Spotiky looked up a lot of songs from here. Try the rest in a while.'
+          : found === todo.length ? (songs.length === 1 ? 'It starts at its best part' : timed === songs.length ? `All ${songs.length} songs start at their best parts` : `Found the best part of ${found} ${found === 1 ? 'song' : 'songs'}`)
+          : found ? `Found the best part of ${found} of ${todo.length} songs` : "Couldn't find the best parts right now. Try again in a moment.");
+      })().finally(() => { bestRun = null; updateBestBtn(); });
+      updateBestBtn();
+      return bestRun;
+    }
+
+    function applyHook(row, h) {
+      const keep = fromOrigin();   // a Spotify list or chart keeps its own address while only the page changed it
+      setRowTimes(row, h.start, h.end);
+      syncTimes(row);
+      row.hook = { start: row.item.start, end: row.item.end, from: h.from };
+      const info = row.querySelector('.info');
+      if (!info.classList.contains('bad')) {
+        info.classList.add('hint');
+        info.textContent = h.from === 'people' ? 'Best part: where people clip it'
+          : h.from === 'lyrics' ? 'Best part: the chorus' : 'Best guess: change the times if it’s off';
+      }
+      if (keep) origin.items = rowsList();
+    }
+    function forgetHook(row) {
+      row.hook = null;
+      const info = row.querySelector('.info');
+      if (info.classList.contains('hint')) { info.classList.remove('hint'); info.textContent = ''; }
+    }
+    // Songs whose times the page filled in and nobody changed, by their place among the list's songs:
+    // the Worker doesn't count them as people's picks
+    function autoItems() {
+      return songRows().map((r, i) => r.hook && r.item && r.item.start === r.hook.start && r.item.end === r.hook.end ? i : -1).filter(i => i >= 0);
+    }
+    function updateBestBtn() {
+      const btn = document.getElementById('bestBtn');
+      if (!btn) return;
+      const waiting = [...rowsEl.children].filter(needsHook).length;
+      btn.hidden = !(bestRun || waiting);
+      btn.disabled = !!bestRun;
+      btn.textContent = bestRun ? 'Finding the best parts…' : waiting === 1 ? 'Find its best part' : 'Find the best parts';
+    }
+
+    // Covers for songs whose names came with their list: two at a time, after the list shows
+    const coverQueue = [];
+    let coverLookups = 0;
+    function queueCovers(rows) {
+      coverQueue.push(...rows);
+      pumpCovers();
+    }
+    function pumpCovers() {
+      while (coverLookups < 2 && coverQueue.length) {
+        const row = coverQueue.shift(), id = row.item && row.item.id;
+        if (!id || !row.isConnected || row.classList.contains('has-cover')) continue;
+        coverLookups++;
+        fetch(`${PREVIEW_WORKER}/?id=${id}`).then(r => r.json()).then(d => {
+          if (!d || !d.image || !row.item || row.item.id !== id) return;
+          const cover = row.querySelector('.cover');
+          cover.src = d.image;
+          cover.hidden = false;
+          row.classList.add('has-cover');
+        }, () => {}).finally(() => { coverLookups--; pumpCovers(); });
+      }
+    }
+
+    // Names a list already gave (a Spotify playlist, a chart, your history), so its rows show at once
+    function primeNames(tracks) {
+      for (const t of tracks) {
+        if (t && t.id && t.title && !nameCache.has(t.id)) {
+          nameCache.set(t.id, Promise.resolve({ name: t.title, artist: t.artist || null, image: null, duration: t.duration || null }));
+        }
+      }
+    }
+
+    // ---- Where a list came from: its address stays while its songs are as they came ------------------
+    let origin = null;   // { path, items }: /playlist/<Spotify ID>, /album/<ID> or /charts/<name>
+    const fromOrigin = () => !listLink && !!origin && rowsList() === origin.items;
+
+    function showSource(src) {
+      const box = document.getElementById('sourceHead');
+      box.replaceChildren();
+      box.hidden = !src;
+      if (!src) return;
+      const link = (text, href, outside) => {
+        const a = el('a', null, text);
+        a.href = href;
+        if (outside) { a.target = '_blank'; a.rel = 'noopener'; }
+        return a;
+      };
+      if (src.kind === 'spotify') {
+        const what = src.type === 'album' ? 'album' : 'playlist';
+        const open = link('Open on Spotify', `https://open.spotify.com/${what}/${src.id}`, true);
+        if (src.loading) return box.append(el('p', null, `Opening the Spotify ${what}…`));
+        if (src.error) return box.append(el('h2', null, `This Spotify ${what}`), el('p', null, src.error), open);
+        const n = src.tracks.length, songs = `${n} ${n === 1 ? 'song' : 'songs'}`;
+        const about = `${what === 'album' ? 'An album' : 'A playlist'}${src.by ? ' by ' + src.by : ''} with ${songs}.`;
+        box.append(el('h2', null, src.name || `A Spotify ${what}`),
+          el('p', null, `${about} Each starts at its best part; change any times you like.` + (n >= 100 ? ' Spotify shows the first 100.' : '')),
+          open);
+      } else if (src.kind === 'chart') {
+        const c = src.chart;
+        box.append(el('h2', null, c.title));
+        if (c.blurb) box.append(el('p', null, c.blurb));
+        const how = document.createElement('details');
+        how.append(el('summary', null, 'How this chart is made'));
+        if (c.method) how.append(el('p', null, c.method));
+        const sources = (Array.isArray(c.sources) ? c.sources : []).filter(x => x && typeof x.url === 'string' && /^https:\/\//.test(x.url));
+        if (sources.length) {
+          const ul = el('ul');
+          for (const x of sources) { const li = el('li'); li.append(link(x.name || x.url, x.url, true)); ul.append(li); }
+          how.append(ul);
+        }
+        if (c.updated) how.append(el('p', null, `Updated ${c.updated}.`));
+        box.append(how, link('All charts', '/charts'));
+      } else if (src.kind === 'charts') {
+        const card = (title, href, about) => {
+          const li = el('li'), a = link(title, href);
+          if (about) a.append(el('span', 'chart-blurb', about));
+          li.append(a);
+          return li;
+        };
+        const ID = /^[A-Za-z0-9]{22}$/;
+        box.append(el('h2', null, 'Charts'), el('p', null, 'The songs people are playing, each starting at its best part.'));
+        const sp = src.spotify;
+        if (sp && sp.world) {
+          const world = el('ul', 'chart-list');
+          if (ID.test(sp.world.top50 || '')) world.append(card('Top 50, worldwide', `/playlist/${sp.world.top50}`, 'Today, from Spotify'));
+          if (ID.test(sp.world.weekly || '')) world.append(card('Top Songs, worldwide', `/playlist/${sp.world.weekly}`, 'This week, from Spotify'));
+          if (ID.test(sp.world.viral || '')) world.append(card('Viral Hits', `/playlist/${sp.world.viral}`, 'Viral and taking off, picked by Spotify’s editors'));
+          box.append(el('h3', null, 'Worldwide'), world);
+        }
+        if (sp && Array.isArray(sp.countries) && sp.countries.length) {
+          const pick = document.createElement('select');
+          pick.id = 'countryPick';
+          pick.append(new Option('Choose a country', ''));
+          for (const c of sp.countries) if (c && c.name) pick.append(new Option(c.name, c.name));
+          const label = el('label', 'sr-only', 'Country');
+          label.htmlFor = pick.id;
+          const shown = el('ul', 'chart-list country-charts');
+          const show = () => {
+            const c = sp.countries.find(x => x.name === pick.value);
+            shown.replaceChildren();
+            if (!c) return;
+            if (ID.test(c.top50 || '')) shown.append(card(`Top 50, ${c.name}`, `/playlist/${c.top50}`, 'Today, from Spotify'));
+            if (ID.test(c.weekly || '')) shown.append(card(`Top Songs, ${c.name}`, `/playlist/${c.weekly}`, 'This week, from Spotify'));
+          };
+          pick.addEventListener('change', show);
+          try {   // start on the visitor's own country, when Spotify has a chart for it
+            const region = (navigator.language || '').split('-')[1];
+            const name = region && new Intl.DisplayNames(['en'], { type: 'region' }).of(region.toUpperCase());
+            if (name && sp.countries.some(x => x.name === name)) pick.value = name;
+          } catch (e) { /* no region */ }
+          show();
+          box.append(el('h3', null, 'By country'), label, pick, shown);
+        }
+        const status = src.status || {};
+        if (Array.isArray(status.genres) && status.genres.length) {
+          const note = el('p', 'small-note'), chips = el('div', 'genre-groups');
+          const paint = () => {
+            const c = itunesCountry(src.countries, pickedCountry());
+            const groups = new Map();
+            for (const g of status.genres) {
+              if (!groups.has(g.group)) groups.set(g.group, []);
+              groups.get(g.group).push(link(g.name, `/charts/genre/${g.slug}/${c.code}`));
+            }
+            chips.replaceChildren(...[...groups].map(([name, links]) => {
+              const group = el('div', 'genre-group');
+              const row = el('div', 'chart-chips genre-chips');
+              row.append(...links);
+              if (name) group.append(el('span', 'genre-group-name', name));
+              group.append(row);
+              return group;
+            }));
+            note.textContent = c.instead ? `Apple has no iTunes Store in ${c.instead}, so these are ${c.name}’s charts, updated daily.`
+              : `Today’s iTunes Store chart for each genre in ${c.name}.`;
+          };
+          const pickEl = box.querySelector('#countryPick');
+          if (pickEl) pickEl.addEventListener('change', paint);
+          paint();
+          box.append(el('h3', null, 'By genre'), note, chips);
+        }
+        if (status.tags) {
+          const chips = el('div', 'chart-chips');
+          for (const [name, tag] of SCENES) chips.append(link(name, `/charts/tag/${encodeURIComponent(tag)}`));
+          const form = el('form', 'genre-form');
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.id = 'genreInput';
+          input.placeholder = 'Any genre or scene';
+          input.maxLength = 40;
+          input.setAttribute('aria-label', 'Any genre or scene');
+          const go = el('button', null, 'Open');
+          go.type = 'submit';
+          form.append(input, go);
+          form.onsubmit = e => {
+            e.preventDefault();
+            const tag = input.value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+            if (tag) location.href = `/charts/tag/${encodeURIComponent(tag)}`;
+          };
+          const credit = el('p', 'small-note', 'The songs ');
+          credit.append(link('Last.fm', 'https://www.last.fm', true), ' listeners tag with a genre or scene most.');
+          box.append(el('h3', null, 'Any scene'), credit, chips, form);
+        }
+        const own = src.charts.filter(c => c && /^[a-z0-9-]{1,80}$/.test(c.slug || '') && c.title);
+        if (own.length) {
+          const ul = el('ul', 'chart-list');
+          for (const c of own) ul.append(card(c.title, `/charts/${c.slug}`, c.blurb));
+          box.append(el('h3', null, 'From Spotiky'), ul);
+        }
+        box.append(link('Make your own playlist', '/'));
+      } else if (src.kind === 'genre' || src.kind === 'tag') {
+        const itunes = src.kind === 'genre';
+        const name = src.name || src.label;
+        box.append(el('h2', null, `Top ${name} songs`));
+        if (itunes && Array.isArray(src.countries) && src.countries.length) {
+          const pick = document.createElement('select');
+          pick.id = 'chartCountry';
+          for (const c of src.countries) if (c.itunes !== false && c.code) pick.append(new Option(c.name, c.code));
+          pick.value = src.country;
+          pick.onchange = () => { if (pick.value) location.href = `/charts/genre/${src.genre}/${pick.value}`; };
+          const label = el('label', 'sr-only', 'Country');
+          label.htmlFor = pick.id;
+          const line = el('div', 'chart-country');
+          line.append(label, pick);
+          box.append(line);
+        }
+        if (src.loading) return box.append(el('p', null, 'Making the chart…'));
+        if (src.error) return box.append(el('p', null, src.error), link('All charts', '/charts'));
+        const each = src.count < src.total ? `${src.count} of its ${src.total} songs are on Spotify, each starting at its best part.` : 'Each song starts at its best part.';
+        const about = el('p');
+        if (itunes) about.textContent = `Today’s iTunes Store chart in ${src.countryName}. ${each}`;
+        else about.append('The songs ', link('Last.fm', `https://www.last.fm/tag/${encodeURIComponent(src.tag)}/tracks`, true), ` listeners tag “${name}” most. ${each}`);
+        const how = document.createElement('details');
+        const made = src.built ? new Date(src.built).toLocaleString(undefined, { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+        how.append(el('summary', null, 'How this chart is made'),
+          el('p', null, (itunes ? 'Apple’s iTunes Store top songs for the genre in this country, updated daily by Apple.'
+            : 'Last.fm’s top tracks for the tag: the songs its listeners have tagged with it most, made again every week.')
+            + ' Each song is found on Spotify by its name and artist, with ListenBrainz’s open matching and Spotify’s search; songs that couldn’t be found are left out, so a number can be skipped.'
+            + (made ? ` Made ${made}.` : '')));
+        if (src.missing && src.missing.length) {
+          how.append(el('p', null, `Not found on Spotify (${src.missing.length}):`));
+          const ol = el('ul', 'missing-list');
+          for (const m of src.missing) ol.append(el('li', null, `#${m.rank} ${m.title} — ${m.artist}`));
+          how.append(ol);
+        }
+        const ul = el('ul');
+        for (const [text, href] of [itunes ? ['iTunes Store charts', 'https://www.apple.com/itunes/'] : ['Last.fm', 'https://www.last.fm'], ['ListenBrainz', 'https://listenbrainz.org']]) {
+          const li = el('li');
+          li.append(link(text, href, true));
+          ul.append(li);
+        }
+        how.append(ul);
+        box.append(about, how, link('All charts', '/charts'));
+      } else if (src.kind === 'history') {
+        box.append(el('h2', null, src.title), el('p', null, 'From your Spotify streaming history. Each song starts at its best part.'));
+      } else if (src.kind === 'missing') {
+        box.append(el('h2', null, "There's no chart here"), el('p', null, 'It may have moved. These are the charts there are now:'), link('All charts', '/charts'));
+      }
+    }
+
+    const getJson = path => fetch(path, { cache: 'no-cache' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+
+    // ---- Spotify playlists and albums: their songs, each starting at its best part ----------------
+    // open.spotify.com/playlist/ID with f→k is open.spotiky.com/playlist/ID; albums work the same way
+    function spotifyListIn(text) {
+      const s = String(text || '').trim();
+      const m = s.match(/^(?:https?:\/\/)?(?:open\.)?spoti(?:fy|ky)\.com\/(?:intl-[a-z-]+\/)?(?:embed\/)?(playlist|album)\/([A-Za-z0-9]{22})(?:[/?#].*)?$/i)
+        || s.match(/^spotify:(playlist|album):([A-Za-z0-9]{22})$/i);
+      return m ? { type: m[1].toLowerCase(), id: m[2] } : null;
+    }
+
+    async function openSpotifyList(type, id, playNow) {
+      addRow('');
+      showSource({ kind: 'spotify', type, id, loading: true });
+      setStatus(`Opening the Spotify ${type}…`);
+      const { ok, data } = await getWorker(`/spotify/list?type=${type}&id=${id}`);
+      if (!ok || !Array.isArray(data.tracks) || !data.tracks.length) {
+        showSource({ kind: 'spotify', type, id, error: !ok ? (data.error || `Couldn't open this ${type} right now. Try again in a moment.`) : `This ${type} has no songs Spotiky can play.` });
+        setStatus(controller ? readyText() : 'Waiting for player…');
+        return;
+      }
+      primeNames(data.tracks);
+      rowsEl.replaceChildren();
+      const rows = data.tracks.map(t => addRow(t.id));
+      addRow('');
+      showSource({ kind: 'spotify', ...data });
+      origin = { path: `/${type}/${id}`, items: rowsList() };
+      onRowsChanged();
+      setStatus(controller ? readyText() : 'Waiting for player…');
+      queueCovers(rows);
+      const run = findBestParts(rows);
+      if (playNow) run.then(() => playPlaylist(0));
+    }
+
+    // A Spotify playlist or album pasted into a row turns into its songs
+    function lookupRowSpotify(row, item) {
+      const { type, id } = item.spotify;
+      row.querySelector('.info').textContent = `Opening the Spotify ${type}…`;
+      item.lookup = getWorker(`/spotify/list?type=${type}&id=${id}`).then(({ ok, data }) => {
+        if (row.item !== item) return;
+        if (!ok || !Array.isArray(data.tracks)) failRow(row, item, data.error || `Couldn't open this ${type} right now`);
+        else if (!data.tracks.length) failRow(row, item, `This ${type} has no songs Spotiky can play`);
+        else return expandSpotifyRow(row, data);
+        onRowsChanged();
+      });
+    }
+    function expandSpotifyRow(row, data) {
+      const alone = [...rowsEl.children].filter(r => r.item).length === 1 && !listLink;
+      primeNames(data.tracks);
+      const rows = [];
+      let last = row;
+      data.tracks.forEach((t, i) => {
+        if (i === 0) setRowText(row, t.id);
+        else last = addRow(t.id, last);
+        rows.push(i === 0 ? row : last);
+      });
+      if (!last.nextElementSibling) addRow('', last);
+      if (alone) {   // the list is this playlist: show where it's from, and keep its address
+        showSource({ kind: 'spotify', ...data });
+        origin = { path: `/${data.type}/${data.id}`, items: rowsList() };
+      }
+      onRowsChanged();
+      queueCovers(rows);
+      findBestParts(rows);
+    }
+
+    // ---- Charts: spotiky.com/charts/<name> plays /charts/<name>.json --------------------------------
+    // A chart file: { title, blurb, method, sources: [{ name, url }], updated, ranked (false: no #numbers),
+    //                 items: [{ rank, id, title, artist, stat, start?, end? }] }
+    // Songs without times get their best parts like any list; a chart's own times count as filled in.
+    async function openChart(slug) {
+      addRow('');
+      setStatus('Opening the chart…');
+      const chart = await getJson(`/charts/${slug}.json`);
+      if (!chart || typeof chart.title !== 'string' || !Array.isArray(chart.items)) {
+        showSource({ kind: 'missing' });
+        setStatus(controller ? readyText() : 'Waiting for player…');
+        return;
+      }
+      const items = chart.items.filter(it => it && /^[A-Za-z0-9]{22}$/.test(it.id || '')).slice(0, 100);
+      primeNames(items);
+      rowsEl.replaceChildren();
+      const rows = items.map((it, i) => {
+        const start = Number.isInteger(it.start) && it.start >= 0 ? it.start : null;
+        const end = start != null && Number.isInteger(it.end) && it.end > start ? it.end : null;
+        const row = addRow(start != null ? `${it.id}$${start}` + (end != null ? `-${end}` : '') : it.id);
+        if (start != null) row.hook = { start: row.item.start, end: row.item.end, from: 'chart' };
+        const rank = chart.ranked === false ? '' : `#${Number.isInteger(it.rank) ? it.rank : i + 1}`;   // an unranked chart shows no numbers
+        row.note = [rank, typeof it.stat === 'string' ? it.stat : ''].filter(Boolean).join(' · ').slice(0, 140);
+        refreshNote(row);
+        return row;
+      });
+      addRow('');
+      showSource({ kind: 'chart', chart, slug });
+      origin = { path: `/charts/${slug}`, items: rowsList() };
+      onRowsChanged();
+      setStatus(controller ? readyText() : 'Waiting for player…');
+      queueCovers(rows);
+      findBestParts(rows);
+    }
+
+    async function openChartsIndex() {
+      document.body.classList.add('charts-index');
+      addRow('');
+      const [index, spotify, status] = await Promise.all([getJson('/charts/index.json'), getJson('/charts/spotify.json'), genreStatus()]);
+      showSource({ kind: 'charts', charts: index && Array.isArray(index.charts) ? index.charts : [], spotify,
+        countries: spotify && Array.isArray(spotify.countries) ? spotify.countries : [], status });
+    }
+
+    // What the Worker can chart: Apple's genres, and whether Last.fm tags are on
+    let genreStatusRun = null;
+    const genreStatus = () => (genreStatusRun = genreStatusRun || getWorker('/genre/status').then(r => (r.ok ? r.data : {}), () => ({})));
+
+    // Scenes Apple doesn't chart, as Last.fm tags them; anything else can be typed in
+    const SCENES = [['Nightcore', 'nightcore'], ['VTuber', 'vtuber'], ['Vocaloid', 'vocaloid'], ['Utaite', 'utaite'], ['Phonk', 'phonk'],
+      ['Hyperpop', 'hyperpop'], ['City pop', 'city pop'], ['Lo-fi', 'lo-fi'], ['Shoegaze', 'shoegaze'], ['J-rock', 'j-rock'],
+      ['Visual kei', 'visual kei'], ['Pop punk', 'pop punk'], ['Grunge', 'grunge'], ['Synthwave', 'synthwave'], ['Vaporwave', 'vaporwave'],
+      ['Breakcore', 'breakcore'], ['Drill', 'drill'], ['Trap', 'trap'], ['Bedroom pop', 'bedroom pop'], ['Math rock', 'math rock'],
+      ['Post-rock', 'post-rock'], ['Midwest emo', 'midwest emo'], ['Jersey club', 'jersey club'], ['Sped up', 'sped up']];
+
+    // The visitor's country by their browser's language region, or the charts page's picker
+    function pickedCountry() {
+      const pick = document.getElementById('countryPick');
+      if (pick && pick.value) return { name: pick.value };
+      const region = (navigator.language || '').split('-')[1];
+      return region ? { code: region.toLowerCase() } : {};
+    }
+    // A country with an iTunes Store: the one asked for when it has one, else the United States
+    function itunesCountry(countries, want) {
+      const list = Array.isArray(countries) ? countries : [];
+      const c = list.find(x => (want.code && x.code === want.code) || (want.name && x.name === want.name));
+      if (c && c.itunes !== false) return { code: c.code, name: c.name };
+      return { code: 'us', name: 'the United States', instead: c ? c.name : null };
+    }
+
+    async function showChart(kind, data, path) {
+      const items = data.items.filter(it => it && /^[A-Za-z0-9]{22}$/.test(it.id || '')).slice(0, 100);
+      primeNames(items);
+      rowsEl.replaceChildren();
+      const rows = items.map((it, i) => {
+        const row = addRow(it.id);
+        row.note = `#${Number.isInteger(it.rank) ? it.rank : i + 1}`;
+        refreshNote(row);
+        return row;
+      });
+      addRow('');
+      origin = { path, items: rowsList() };
+      onRowsChanged();
+      setStatus(controller ? readyText() : 'Waiting for player…');
+      queueCovers(rows);
+      findBestParts(rows);
+      return rows.length;
+    }
+
+    // spotiky.com/charts/genre/<genre>/<country>: today's iTunes chart for a genre, built by the Worker
+    async function openGenreChart(slug, code) {
+      addRow('');
+      slug = String(slug).toLowerCase();
+      const spotify = await getJson('/charts/spotify.json');
+      const countries = spotify && Array.isArray(spotify.countries) ? spotify.countries : [];
+      const c = itunesCountry(countries, code ? { code } : pickedCountry());
+      const path = `/charts/genre/${slug}/${c.code}`;
+      if (location.pathname !== path) history.replaceState(history.state, '', path);
+      const shown = { kind: 'genre', genre: slug, country: c.code, countryName: c.name, countries };
+      showSource({ ...shown, label: slug, loading: true });
+      setStatus('Making the chart…');
+      const { ok, status, data } = await getWorker(`/genre?genre=${encodeURIComponent(slug)}&country=${c.code}`);
+      if (status === 400 && !/country/.test(data.error || '')) {   // not one of Apple's genres: a tag, then
+        history.replaceState(history.state, '', `/charts/tag/${encodeURIComponent(slug.replace(/-/g, ' '))}`);
+        rowsEl.replaceChildren();
+        return openTagChart(slug.replace(/-/g, ' '));
+      }
+      if (!ok || !Array.isArray(data.items) || !data.items.length) {
+        showSource({ ...shown, label: slug, name: data.name, error: data.error || 'Couldn’t make this chart right now. Try again in a minute.' });
+        setStatus(controller ? readyText() : 'Waiting for player…');
+        return;
+      }
+      const count = await showChart('genre', data, path);
+      showSource({ ...shown, name: data.name, count, total: data.total || count, missing: data.missing, built: data.built });
+    }
+
+    // spotiky.com/charts/tag/<tag>: what Last.fm listeners tag a genre or scene most
+    async function openTagChart(raw) {
+      addRow('');
+      const tag = String(raw).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+      showSource({ kind: 'tag', tag, label: tag, loading: true });
+      setStatus('Making the chart…');
+      const { ok, data } = await getWorker('/tag?tag=' + encodeURIComponent(tag));
+      if (!ok || !Array.isArray(data.items) || !data.items.length) {
+        showSource({ kind: 'tag', tag, label: tag, error: data.off ? 'Charts for any genre or scene aren’t switched on yet. The charts by country and by genre work now.'
+          : (data.error || 'Couldn’t make this chart right now. Try again in a minute.') });
+        setStatus(controller ? readyText() : 'Waiting for player…');
+        return;
+      }
+      const path = `/charts/tag/${encodeURIComponent(data.tag || tag)}`;
+      const count = await showChart('tag', data, path);
+      showSource({ kind: 'tag', tag: data.tag || tag, name: data.name, count, total: data.total || count, missing: data.missing, built: data.built });
+    }
+
+    // ---- Your listening history: Spotify's data download, read on this device ---------------------
+    // Spotify → Account → Privacy → Download your data → Extended streaming history. It arrives as a
+    // zip of JSON files, one entry per play: the song's link, when it ended and how long it played.
+    // The file is read here and never sent anywhere; only the songs picked come into the list.
+    const HISTORY_FILE_RE = /(?:Streaming_History_Audio|StreamingHistory|endsong)[^/]*\.json$/i;
+    let heard = null;   // your plays from the file: { plays: [{ id, at, ms, title, artist }], names }
+
+    function openHistory() {
+      const panel = document.getElementById('historyPanel');
+      panel.hidden = false;
+      renderHistory();
+      panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+    function closeHistory() {
+      document.getElementById('historyPanel').hidden = true;
+    }
+
+    function renderHistory(note) {
+      const panel = document.getElementById('historyPanel');
+      const head = el('div', 'share-head');
+      const close = el('button', null, '✕');
+      close.type = 'button';
+      close.setAttribute('aria-label', 'Close');
+      close.onclick = closeHistory;
+      head.append(el('span', null, 'Your most-played songs'), close);
+      panel.replaceChildren(head);
+      if (!heard) {
+        panel.append(el('p', null, 'Spotify keeps a record of every song you play. Ask for yours, then drop it here:'));
+        const steps = el('ol');
+        const li1 = el('li', null, 'On Spotify’s website, open ');
+        const a = el('a', null, 'Account privacy');
+        a.href = 'https://www.spotify.com/account/privacy/';
+        a.target = '_blank';
+        a.rel = 'noopener';
+        li1.append(a, ' and find Download your data.');
+        steps.append(li1, el('li', null, 'Tick Extended streaming history and ask for it. Spotify emails a link when it’s ready, often within a few days.'),
+          el('li', null, 'Drop the zip, or the JSON files inside it, here.'));
+        const drop = el('label', 'drop');
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.multiple = true;
+        input.accept = '.zip,.json,application/zip,application/json';
+        input.onchange = () => readHistory([...input.files]);
+        drop.append(input, el('span', null, 'Choose or drop your Spotify data'));
+        drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+        drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+        drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); readHistory([...e.dataTransfer.files]); });
+        panel.append(steps, drop);
+        if (note) panel.append(el('p', note.bad ? 'bad' : 'found', note.text));
+        panel.append(el('p', 'small-note', 'It’s read on this device and never uploaded. Have Wrapped? Paste your Your Top Songs 2026 link into the list instead.'));
+        return;
+      }
+      const ids = new Set(heard.plays.map(p => p.id));
+      const times = heard.plays.map(p => p.at).filter(Boolean);
+      const when = d => new Date(d).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+      panel.append(el('p', 'found', `${heard.plays.length.toLocaleString()} plays of ${ids.size.toLocaleString()} songs`
+        + (times.length ? `, ${when(Math.min(...times))} to ${when(Math.max(...times))}.` : '.')));
+      const pick = el('div', 'pick');
+      const periodBox = el('div'), countBox = el('div');
+      const period = document.createElement('select'), count = document.createElement('select');
+      period.id = 'historyPeriod';
+      count.id = 'historyCount';
+      for (const o of historyPeriods(heard.plays)) period.append(new Option(o.label, o.value));
+      for (const n of [10, 25, 50, 100]) count.append(new Option(`Top ${n}`, String(n)));
+      count.value = '25';
+      const pl = el('label', null, 'From'), cl = el('label', null, 'Songs');
+      pl.htmlFor = period.id;
+      cl.htmlFor = count.id;
+      periodBox.append(pl, period);
+      countBox.append(cl, count);
+      pick.append(periodBox, countBox);
+      const make = el('button', null, 'Make the playlist');
+      make.type = 'button';
+      make.onclick = () => makeHistoryPlaylist(period.value, Number(count.value), period.selectedOptions[0].textContent);
+      const again = el('button', 'link-btn', 'Use another file');
+      again.type = 'button';
+      again.onclick = () => { heard = null; renderHistory(); };
+      panel.append(pick, make);
+      if (note) panel.append(el('p', note.bad ? 'bad' : 'found', note.text));
+      const foot = el('p', 'small-note');
+      foot.append(again);
+      panel.append(foot);
+    }
+
+    async function readHistory(files) {
+      renderHistory({ text: 'Reading…' });
+      const plays = [];
+      let names = 0, read = 0;
+      try {
+        for (const f of files) {
+          const texts = /\.zip$/i.test(f.name) || f.type === 'application/zip' ? await jsonInZip(f) : [{ name: f.name, text: await f.text() }];
+          for (const t of texts) {
+            const got = playsIn(t.text);
+            plays.push(...got.plays);
+            names += got.names;
+            read++;
+          }
+        }
+      } catch (e) {
+        return renderHistory({ bad: true, text: e && e.message === 'unzip'
+          ? 'This browser can’t open zip files. Unzip it first, then drop the JSON files inside.'
+          : 'That doesn’t look like Spotify’s data. Drop the zip Spotify sent, or the JSON files inside it.' });
+      }
+      if (!plays.length) {
+        return renderHistory({ bad: true, text: names
+          ? 'That’s the short history, with song names but no links. Ask Spotify for Extended streaming history instead; it has them.'
+          : read ? 'No plays in those files. The ones you want are named Streaming_History_Audio.' : 'No Spotify history files in that.' });
+      }
+      heard = { plays, names };
+      renderHistory();
+    }
+
+    // The JSON files in a zip that hold plays, unzipped here (stored or deflated)
+    async function jsonInZip(file) {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      let end = -1;
+      for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { end = i; break; }
+      if (end < 0) throw new Error('not a zip');
+      const count = dv.getUint16(end + 10, true);
+      let p = dv.getUint32(end + 16, true);
+      const out = [], text = new TextDecoder();
+      for (let n = 0; n < count && p + 46 <= buf.length && dv.getUint32(p, true) === 0x02014b50; n++) {
+        const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true);
+        const nameLen = dv.getUint16(p + 28, true), extraLen = dv.getUint16(p + 30, true), commentLen = dv.getUint16(p + 32, true);
+        const local = dv.getUint32(p + 42, true);
+        const name = text.decode(buf.subarray(p + 46, p + 46 + nameLen));
+        p += 46 + nameLen + extraLen + commentLen;
+        if (!HISTORY_FILE_RE.test(name) || /Video/i.test(name)) continue;
+        const at = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+        const data = buf.subarray(at, at + size);
+        let bytes;
+        if (method === 0) bytes = data;
+        else if (method === 8) {
+          if (typeof DecompressionStream === 'undefined') throw new Error('unzip');
+          bytes = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+        } else continue;
+        out.push({ name, text: text.decode(bytes) });
+      }
+      return out;
+    }
+
+    // Plays with a song link (Extended streaming history), and a count of the ones with names only
+    function playsIn(json) {
+      let data;
+      try { data = JSON.parse(json); } catch (e) { return { plays: [], names: 0 }; }
+      const plays = [];
+      let names = 0;
+      if (!Array.isArray(data)) return { plays, names };
+      for (const p of data) {
+        if (!p || typeof p !== 'object') continue;
+        const m = typeof p.spotify_track_uri === 'string' && p.spotify_track_uri.match(/^spotify:track:([A-Za-z0-9]{22})$/);
+        if (m) plays.push({ id: m[1], at: Date.parse(p.ts) || 0, ms: Number(p.ms_played) || 0, title: String(p.master_metadata_track_name || ''), artist: String(p.master_metadata_album_artist_name || '') });
+        else if (typeof p.trackName === 'string' && p.msPlayed != null) names++;
+      }
+      return { plays, names };
+    }
+
+    // All time, each year, and the last twelve months with plays, newest first
+    function historyPeriods(plays) {
+      const years = new Set(), months = new Set();
+      for (const p of plays) {
+        if (!p.at) continue;
+        const d = new Date(p.at);
+        years.add(d.getFullYear());
+        months.add(d.getFullYear() * 12 + d.getMonth());
+      }
+      const out = [{ value: 'all', label: 'All time' }];
+      for (const y of [...years].sort((a, b) => b - a)) out.push({ value: 'y' + y, label: String(y) });
+      for (const m of [...months].sort((a, b) => b - a).slice(0, 12)) {
+        out.push({ value: 'm' + m, label: new Date(Math.floor(m / 12), m % 12, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) });
+      }
+      return out;
+    }
+
+    // The most-played songs in a period: plays of 30 seconds or more (what Spotify counts as a stream),
+    // then time played
+    function topPlays(plays, period, n) {
+      const keep = p => {
+        if (period === 'all') return true;
+        if (!p.at) return false;
+        const d = new Date(p.at);
+        return period[0] === 'y' ? d.getFullYear() === Number(period.slice(1)) : d.getFullYear() * 12 + d.getMonth() === Number(period.slice(1));
+      };
+      const songs = new Map();
+      for (const p of plays) {
+        if (p.ms < 30000 || !keep(p)) continue;
+        const s = songs.get(p.id) || { id: p.id, plays: 0, ms: 0, last: 0, title: p.title, artist: p.artist };
+        s.plays++;
+        s.ms += p.ms;
+        s.last = Math.max(s.last, p.at);
+        songs.set(p.id, s);
+      }
+      return [...songs.values()].sort((a, b) => b.plays - a.plays || b.ms - a.ms || b.last - a.last).slice(0, n);
+    }
+
+    function makeHistoryPlaylist(period, n, label) {
+      const top = topPlays(heard.plays, period, n);
+      if (!top.length) return renderHistory({ bad: true, text: 'No songs played for 30 seconds or more then. Pick another time.' });
+      primeNames(top);
+      listLink = null;
+      origin = null;
+      rowsEl.replaceChildren();
+      const rows = top.map((s, i) => {
+        const row = addRow(s.id);
+        row.note = `#${i + 1} · ${s.plays.toLocaleString()} ${s.plays === 1 ? 'play' : 'plays'}`;
+        refreshNote(row);
+        return row;
+      });
+      addRow('');
+      showSource({ kind: 'history', title: `Your top ${top.length}, ${period === 'all' ? 'all time' : label}` });
+      closeHistory();
+      onRowsChanged();
+      queueCovers(rows);
+      findBestParts(rows);
+      document.getElementById('sourceHead').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+
     function initPlaylistView(path = location.pathname) {
       const list = decodeSafe(path).replace(/^\/playlist\/?/i, '').replace(/\/+$/, '');
       const shareNow = location.hash === '#share';   // sent here by Share as a code on the song page
       const playNow = location.hash === '#play';     // sent here by Play in your collection
-      if (/^[a-zA-Z0-9]{22}$/.test(list)) {
-        // A real Spotify playlist ID (f→k swap): supported in a later version
-        document.getElementById('spotifyPlaylistLink').href = `https://open.spotify.com/playlist/${list}`;
-        document.getElementById('spotifyPlaylistNotice').hidden = false;
-        addRow('');
-        return;
-      }
+      if (/^[a-zA-Z0-9]{22}$/.test(list)) return openSpotifyList('playlist', list, playNow);   // a Spotify playlist's own ID (f→k swap)
       const link = parsePlaylistLink(list);
       if (link) return openPlaylistLink(link, shareNow, playNow);
       for (const piece of splitLinks(list)) addRow(piece);
@@ -1855,7 +2653,7 @@
         return;
       }
       const notes = currentNotes();
-      const { ok, status, data } = await postWorker('/playlist/save', { edit: listLink.id, items, notes });
+      const { ok, status, data } = await postWorker('/playlist/save', { edit: listLink.id, items, notes, auto: autoItems() });
       if (!ok) {
         if (status === 401) signedOutLocally();
         setStatus(status === 401 ? 'Sign in again to save your playlist' : (data.error || "Couldn't save your playlist. Try again."));
@@ -1910,7 +2708,7 @@
         return;
       }
       const panel = document.getElementById('sharePanel');
-      share = { kinds: LABEL_KINDS, playlist: true, items, shared: listLink ? listLink.label : '', zh: null, eg: null, em: null, en: null, tones: [], busy: false };
+      share = { kinds: LABEL_KINDS, playlist: true, items, auto: autoItems(), shared: listLink ? listLink.label : '', zh: null, eg: null, em: null, en: null, tones: [], busy: false };
       const mine = share;
       panel.hidden = false;
       panel.replaceChildren(shareHead(), h('p', 'share-wait', 'Finding labels that fit…'));
@@ -2258,6 +3056,7 @@
       }
       labels.typed = share.typed || [];
       const body = { items: share.items, labels, id: share.id, idSig: share.idSig };
+      if (share.auto && share.auto.length) body.auto = share.auto;
       const notes = currentNotes();   // a playlist saved to your account keeps its liner notes
       if (share.mine && notes.some(Boolean) && notes.length === share.items.split(',').length) body.notes = notes;
       const mine = share;
@@ -2569,6 +3368,16 @@
     // Every address but /account opens the list: a playlist's songs, one song's link (which starts
     // playing), or a blank list
     function initEditor() {
+      const path = decodeSafe(location.pathname);
+      if (/^\/charts\/?$/i.test(path)) return openChartsIndex();
+      const genre = path.match(/^\/charts\/genre\/([^/]{1,120}?)(?:\/([a-z]{2}))?\/?$/i);
+      if (genre) return openGenreChart(genre[1].replace(/\+/g, ' '), (genre[2] || '').toLowerCase());
+      const tag = path.match(/^\/charts\/tag\/([^/]{1,120})\/?$/i);
+      if (tag) return openTagChart(tag[1].replace(/\+/g, ' '));
+      const chart = path.match(/^\/charts\/([a-z0-9-]{1,80})\/?$/);
+      if (chart) return openChart(chart[1]);
+      const album = path.match(/^\/album\/([a-zA-Z0-9]{22})\/?$/);
+      if (album) return openSpotifyList('album', album[1], location.hash === '#play');
       if (/^\/playlist(\/|$)/i.test(location.pathname)) return initPlaylistView();
       const song = songFromUrl();
       if (song) return openSong(song);
