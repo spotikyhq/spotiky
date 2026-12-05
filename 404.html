@@ -273,6 +273,12 @@
     .chart-chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chart-chips a { padding: 6px 12px; border-radius: 999px; background: #222; color: #fff; font-size: 0.85rem; }
     .chart-chips a:hover { background: #2e2e2e; text-decoration: none; }
+    .chart-country { margin: 4px 0 10px; }
+    .genre-groups { margin-top: 8px; }
+    .genre-group { margin: 0 0 10px; }
+    .genre-group-name { display: block; font-size: 0.75rem; color: #9a9a9a; margin: 0 0 5px; }
+    .chart-country select { width: auto; max-width: 100%; }
+    .missing-list { font-size: 0.8rem; color: #9a9a9a; max-height: 14em; overflow: auto; }
     .genre-form { display: flex; gap: 6px; margin: 10px 0 0; }
     .genre-form input { flex: 1; min-width: 0; margin: 0; padding: 10px; border-radius: 8px; border: none; background: #282828; color: #fff; font: inherit; font-size: 16px; }
     .genre-form button { width: auto; padding: 10px 16px; margin: 0; }
@@ -2013,7 +2019,7 @@
             if (ID.test(c.top50 || '')) shown.append(card(`Top 50, ${c.name}`, `/playlist/${c.top50}`, 'Today, from Spotify'));
             if (ID.test(c.weekly || '')) shown.append(card(`Top Songs, ${c.name}`, `/playlist/${c.weekly}`, 'This week, from Spotify'));
           };
-          pick.onchange = show;
+          pick.addEventListener('change', show);
           try {   // start on the visitor's own country, when Spotify has a chart for it
             const region = (navigator.language || '').split('-')[1];
             const name = region && new Intl.DisplayNames(['en'], { type: 'region' }).of(region.toUpperCase());
@@ -2022,9 +2028,35 @@
           show();
           box.append(el('h3', null, 'By country'), label, pick, shown);
         }
-        if (src.genres) {
+        const status = src.status || {};
+        if (Array.isArray(status.genres) && status.genres.length) {
+          const note = el('p', 'small-note'), chips = el('div', 'genre-groups');
+          const paint = () => {
+            const c = itunesCountry(src.countries, pickedCountry());
+            const groups = new Map();
+            for (const g of status.genres) {
+              if (!groups.has(g.group)) groups.set(g.group, []);
+              groups.get(g.group).push(link(g.name, `/charts/genre/${g.slug}/${c.code}`));
+            }
+            chips.replaceChildren(...[...groups].map(([name, links]) => {
+              const group = el('div', 'genre-group');
+              const row = el('div', 'chart-chips genre-chips');
+              row.append(...links);
+              if (name) group.append(el('span', 'genre-group-name', name));
+              group.append(row);
+              return group;
+            }));
+            note.textContent = c.instead ? `Apple has no iTunes Store in ${c.instead}, so these are ${c.name}’s charts, updated daily.`
+              : `Today’s iTunes Store chart for each genre in ${c.name}.`;
+          };
+          const pickEl = box.querySelector('#countryPick');
+          if (pickEl) pickEl.addEventListener('change', paint);
+          paint();
+          box.append(el('h3', null, 'By genre'), note, chips);
+        }
+        if (status.tags) {
           const chips = el('div', 'chart-chips');
-          for (const [name, tag] of GENRES) chips.append(link(name, `/charts/genre/${encodeURIComponent(tag)}`));
+          for (const [name, tag] of SCENES) chips.append(link(name, `/charts/tag/${encodeURIComponent(tag)}`));
           const form = el('form', 'genre-form');
           const input = document.createElement('input');
           input.type = 'text';
@@ -2038,11 +2070,11 @@
           form.onsubmit = e => {
             e.preventDefault();
             const tag = input.value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
-            if (tag) location.href = `/charts/genre/${encodeURIComponent(tag)}`;
+            if (tag) location.href = `/charts/tag/${encodeURIComponent(tag)}`;
           };
-          const credit = el('p', 'small-note', 'Ranked by how often ');
-          credit.append(link('Last.fm', 'https://www.last.fm', true), ' listeners tag each song with the genre.');
-          box.append(el('h3', null, 'By genre'), chips, form, credit);
+          const credit = el('p', 'small-note', 'The songs ');
+          credit.append(link('Last.fm', 'https://www.last.fm', true), ' listeners tag with a genre or scene most.');
+          box.append(el('h3', null, 'Any scene'), credit, chips, form);
         }
         const own = src.charts.filter(c => c && /^[a-z0-9-]{1,80}$/.test(c.slug || '') && c.title);
         if (own.length) {
@@ -2051,23 +2083,47 @@
           box.append(el('h3', null, 'From Spotiky'), ul);
         }
         box.append(link('Make your own playlist', '/'));
-      } else if (src.kind === 'genre') {
-        const name = src.name || src.tag;
+      } else if (src.kind === 'genre' || src.kind === 'tag') {
+        const itunes = src.kind === 'genre';
+        const name = src.name || src.label;
         box.append(el('h2', null, `Top ${name} songs`));
+        if (itunes && Array.isArray(src.countries) && src.countries.length) {
+          const pick = document.createElement('select');
+          pick.id = 'chartCountry';
+          for (const c of src.countries) if (c.itunes !== false && c.code) pick.append(new Option(c.name, c.code));
+          pick.value = src.country;
+          pick.onchange = () => { if (pick.value) location.href = `/charts/genre/${src.genre}/${pick.value}`; };
+          const label = el('label', 'sr-only', 'Country');
+          label.htmlFor = pick.id;
+          const line = el('div', 'chart-country');
+          line.append(label, pick);
+          box.append(line);
+        }
         if (src.loading) return box.append(el('p', null, 'Making the chart…'));
         if (src.error) return box.append(el('p', null, src.error), link('All charts', '/charts'));
-        const about = el('p', null, `The ${src.count} songs `);
-        about.append(link('Last.fm', `https://www.last.fm/tag/${encodeURIComponent(src.tag)}/tracks`, true),
-          ` listeners tag “${name}” most, each starting at its best part.`);
+        const each = src.count < src.total ? `${src.count} of its ${src.total} songs are on Spotify, each starting at its best part.` : 'Each song starts at its best part.';
+        const about = el('p');
+        if (itunes) about.textContent = `Today’s iTunes Store chart in ${src.countryName}. ${each}`;
+        else about.append('The songs ', link('Last.fm', `https://www.last.fm/tag/${encodeURIComponent(src.tag)}/tracks`, true), ` listeners tag “${name}” most. ${each}`);
         const how = document.createElement('details');
+        const made = src.built ? new Date(src.built).toLocaleString(undefined, { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
         how.append(el('summary', null, 'How this chart is made'),
-          el('p', null, 'Last.fm’s top tracks for the tag, most-tagged first. Each is found on Spotify with ListenBrainz’s open matching; songs it couldn’t find are left out, so a number can be skipped.'
-            + (src.built ? ` Made ${new Date(src.built).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}, and again a week later.` : '')));
+          el('p', null, (itunes ? 'Apple’s iTunes Store top songs for the genre in this country, updated daily by Apple.'
+            : 'Last.fm’s top tracks for the tag: the songs its listeners have tagged with it most, made again every week.')
+            + ' Each song is found on Spotify by its name and artist, with ListenBrainz’s open matching and Spotify’s search; songs that couldn’t be found are left out, so a number can be skipped.'
+            + (made ? ` Made ${made}.` : '')));
+        if (src.missing && src.missing.length) {
+          how.append(el('p', null, `Not found on Spotify (${src.missing.length}):`));
+          const ol = el('ul', 'missing-list');
+          for (const m of src.missing) ol.append(el('li', null, `#${m.rank} ${m.title} — ${m.artist}`));
+          how.append(ol);
+        }
         const ul = el('ul');
-        const li1 = el('li'), li2 = el('li');
-        li1.append(link('Last.fm', 'https://www.last.fm', true));
-        li2.append(link('ListenBrainz', 'https://listenbrainz.org', true));
-        ul.append(li1, li2);
+        for (const [text, href] of [itunes ? ['iTunes Store charts', 'https://www.apple.com/itunes/'] : ['Last.fm', 'https://www.last.fm'], ['ListenBrainz', 'https://listenbrainz.org']]) {
+          const li = el('li');
+          li.append(link(text, href, true));
+          ul.append(li);
+        }
         how.append(ul);
         box.append(about, how, link('All charts', '/charts'));
       } else if (src.kind === 'history') {
@@ -2181,33 +2237,38 @@
     async function openChartsIndex() {
       document.body.classList.add('charts-index');
       addRow('');
-      const [index, spotify, genres] = await Promise.all([getJson('/charts/index.json'), getJson('/charts/spotify.json'),
-        getWorker('/genre/status').then(r => !!(r.ok && r.data.on), () => false)]);
-      showSource({ kind: 'charts', charts: index && Array.isArray(index.charts) ? index.charts : [], spotify, genres });
+      const [index, spotify, status] = await Promise.all([getJson('/charts/index.json'), getJson('/charts/spotify.json'), genreStatus()]);
+      showSource({ kind: 'charts', charts: index && Array.isArray(index.charts) ? index.charts : [], spotify,
+        countries: spotify && Array.isArray(spotify.countries) ? spotify.countries : [], status });
     }
 
-    // Genres people look for, as Last.fm tags them; any other genre can be typed in
-    const GENRES = [['Pop', 'pop'], ['Hip-hop', 'hip-hop'], ['R&B', 'rnb'], ['Rock', 'rock'], ['Indie', 'indie'], ['Alternative', 'alternative'],
-      ['Metal', 'metal'], ['Punk', 'punk'], ['Emo', 'emo'], ['Electronic', 'electronic'], ['EDM', 'edm'], ['House', 'house'], ['Techno', 'techno'],
-      ['Drum and bass', 'drum and bass'], ['Dubstep', 'dubstep'], ['Hyperpop', 'hyperpop'], ['K-pop', 'k-pop'], ['J-pop', 'j-pop'], ['J-rock', 'j-rock'],
-      ['Anime', 'anime'], ['Vocaloid', 'vocaloid'], ['VTuber', 'vtuber'], ['Nightcore', 'nightcore'], ['City pop', 'city pop'], ['Phonk', 'phonk'],
-      ['Lo-fi', 'lo-fi'], ['Jazz', 'jazz'], ['Soul', 'soul'], ['Funk', 'funk'], ['Blues', 'blues'], ['Country', 'country'], ['Folk', 'folk'],
-      ['Latin', 'latin'], ['Reggaeton', 'reggaeton'], ['Afrobeats', 'afrobeats'], ['Reggae', 'reggae'], ['Classical', 'classical'],
-      ['Soundtrack', 'soundtrack'], ['Video game music', 'video game soundtrack'], ['Shoegaze', 'shoegaze'], ['Ambient', 'ambient']];
+    // What the Worker can chart: Apple's genres, and whether Last.fm tags are on
+    let genreStatusRun = null;
+    const genreStatus = () => (genreStatusRun = genreStatusRun || getWorker('/genre/status').then(r => (r.ok ? r.data : {}), () => ({})));
 
-    // spotiky.com/charts/genre/<tag>: what Last.fm listeners tag the genre most, built by the Worker
-    async function openGenreChart(raw) {
-      addRow('');
-      const tag = String(raw).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
-      showSource({ kind: 'genre', tag, loading: true });
-      setStatus('Making the chart…');
-      const { ok, data } = await getWorker('/genre?tag=' + encodeURIComponent(tag));
-      if (!ok || !Array.isArray(data.items) || !data.items.length) {
-        showSource({ kind: 'genre', tag, error: data.off ? 'Genre charts aren’t switched on yet. The charts by country work now.'
-          : (data.error || 'Couldn’t make this chart right now. Try again in a minute.') });
-        setStatus(controller ? readyText() : 'Waiting for player…');
-        return;
-      }
+    // Scenes Apple doesn't chart, as Last.fm tags them; anything else can be typed in
+    const SCENES = [['Nightcore', 'nightcore'], ['VTuber', 'vtuber'], ['Vocaloid', 'vocaloid'], ['Utaite', 'utaite'], ['Phonk', 'phonk'],
+      ['Hyperpop', 'hyperpop'], ['City pop', 'city pop'], ['Lo-fi', 'lo-fi'], ['Shoegaze', 'shoegaze'], ['J-rock', 'j-rock'],
+      ['Visual kei', 'visual kei'], ['Pop punk', 'pop punk'], ['Grunge', 'grunge'], ['Synthwave', 'synthwave'], ['Vaporwave', 'vaporwave'],
+      ['Breakcore', 'breakcore'], ['Drill', 'drill'], ['Trap', 'trap'], ['Bedroom pop', 'bedroom pop'], ['Math rock', 'math rock'],
+      ['Post-rock', 'post-rock'], ['Midwest emo', 'midwest emo'], ['Jersey club', 'jersey club'], ['Sped up', 'sped up']];
+
+    // The visitor's country by their browser's language region, or the charts page's picker
+    function pickedCountry() {
+      const pick = document.getElementById('countryPick');
+      if (pick && pick.value) return { name: pick.value };
+      const region = (navigator.language || '').split('-')[1];
+      return region ? { code: region.toLowerCase() } : {};
+    }
+    // A country with an iTunes Store: the one asked for when it has one, else the United States
+    function itunesCountry(countries, want) {
+      const list = Array.isArray(countries) ? countries : [];
+      const c = list.find(x => (want.code && x.code === want.code) || (want.name && x.name === want.name));
+      if (c && c.itunes !== false) return { code: c.code, name: c.name };
+      return { code: 'us', name: 'the United States', instead: c ? c.name : null };
+    }
+
+    async function showChart(kind, data, path) {
       const items = data.items.filter(it => it && /^[A-Za-z0-9]{22}$/.test(it.id || '')).slice(0, 100);
       primeNames(items);
       rowsEl.replaceChildren();
@@ -2218,12 +2279,57 @@
         return row;
       });
       addRow('');
-      showSource({ kind: 'genre', tag: data.tag || tag, name: data.name, count: rows.length, built: data.built });
-      origin = { path: `/charts/genre/${encodeURIComponent(data.tag || tag)}`, items: rowsList() };
+      origin = { path, items: rowsList() };
       onRowsChanged();
       setStatus(controller ? readyText() : 'Waiting for player…');
       queueCovers(rows);
       findBestParts(rows);
+      return rows.length;
+    }
+
+    // spotiky.com/charts/genre/<genre>/<country>: today's iTunes chart for a genre, built by the Worker
+    async function openGenreChart(slug, code) {
+      addRow('');
+      slug = String(slug).toLowerCase();
+      const spotify = await getJson('/charts/spotify.json');
+      const countries = spotify && Array.isArray(spotify.countries) ? spotify.countries : [];
+      const c = itunesCountry(countries, code ? { code } : pickedCountry());
+      const path = `/charts/genre/${slug}/${c.code}`;
+      if (location.pathname !== path) history.replaceState(history.state, '', path);
+      const shown = { kind: 'genre', genre: slug, country: c.code, countryName: c.name, countries };
+      showSource({ ...shown, label: slug, loading: true });
+      setStatus('Making the chart…');
+      const { ok, status, data } = await getWorker(`/genre?genre=${encodeURIComponent(slug)}&country=${c.code}`);
+      if (status === 400 && !/country/.test(data.error || '')) {   // not one of Apple's genres: a tag, then
+        history.replaceState(history.state, '', `/charts/tag/${encodeURIComponent(slug.replace(/-/g, ' '))}`);
+        rowsEl.replaceChildren();
+        return openTagChart(slug.replace(/-/g, ' '));
+      }
+      if (!ok || !Array.isArray(data.items) || !data.items.length) {
+        showSource({ ...shown, label: slug, name: data.name, error: data.error || 'Couldn’t make this chart right now. Try again in a minute.' });
+        setStatus(controller ? readyText() : 'Waiting for player…');
+        return;
+      }
+      const count = await showChart('genre', data, path);
+      showSource({ ...shown, name: data.name, count, total: data.total || count, missing: data.missing, built: data.built });
+    }
+
+    // spotiky.com/charts/tag/<tag>: what Last.fm listeners tag a genre or scene most
+    async function openTagChart(raw) {
+      addRow('');
+      const tag = String(raw).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+      showSource({ kind: 'tag', tag, label: tag, loading: true });
+      setStatus('Making the chart…');
+      const { ok, data } = await getWorker('/tag?tag=' + encodeURIComponent(tag));
+      if (!ok || !Array.isArray(data.items) || !data.items.length) {
+        showSource({ kind: 'tag', tag, label: tag, error: data.off ? 'Charts for any genre or scene aren’t switched on yet. The charts by country and by genre work now.'
+          : (data.error || 'Couldn’t make this chart right now. Try again in a minute.') });
+        setStatus(controller ? readyText() : 'Waiting for player…');
+        return;
+      }
+      const path = `/charts/tag/${encodeURIComponent(data.tag || tag)}`;
+      const count = await showChart('tag', data, path);
+      showSource({ kind: 'tag', tag: data.tag || tag, name: data.name, count, total: data.total || count, missing: data.missing, built: data.built });
     }
 
     // ---- Your listening history: Spotify's data download, read on this device ---------------------
@@ -3264,8 +3370,10 @@
     function initEditor() {
       const path = decodeSafe(location.pathname);
       if (/^\/charts\/?$/i.test(path)) return openChartsIndex();
-      const genre = path.match(/^\/charts\/genre\/([^/]{1,120})\/?$/i);
-      if (genre) return openGenreChart(genre[1].replace(/\+/g, ' '));
+      const genre = path.match(/^\/charts\/genre\/([^/]{1,120}?)(?:\/([a-z]{2}))?\/?$/i);
+      if (genre) return openGenreChart(genre[1].replace(/\+/g, ' '), (genre[2] || '').toLowerCase());
+      const tag = path.match(/^\/charts\/tag\/([^/]{1,120})\/?$/i);
+      if (tag) return openTagChart(tag[1].replace(/\+/g, ' '));
       const chart = path.match(/^\/charts\/([a-z0-9-]{1,80})\/?$/);
       if (chart) return openChart(chart[1]);
       const album = path.match(/^\/album\/([a-zA-Z0-9]{22})\/?$/);

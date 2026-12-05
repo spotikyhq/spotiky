@@ -70,6 +70,11 @@ globalThis.fetch = async (input, init = {}) => {
     }
     return new Response('[]', { status: 200 });
   }
+  const apple = url.match(/^https:\/\/itunes\.apple\.com\/([a-z]{2})\/rss\/topsongs\/limit=100\/genre=(\d+)\/json$/);
+  if (apple) {   // K-Pop has two test songs and one Spotify doesn't have; other genres are empty
+    const list = apple[2] === '51' ? [S[3], S[1], { title: 'Not On Spotify', artist: 'Nobody' }] : [];
+    return new Response(JSON.stringify({ feed: { entry: list.map(x => ({ 'im:name': { label: x.title }, 'im:artist': { label: x.artist } })) } }));
+  }
   if (url.startsWith('https://ws.audioscrobbler.com/2.0/')) {
     const tag = new URL(url).searchParams.get('tag');
     if (tag !== 'nightcore') return new Response(JSON.stringify({ error: 6, message: 'Tag not found' }));
@@ -279,39 +284,75 @@ addListener(e,f){if(e==='playback_update')cb=f;}};
 
   console.log('### Charts');
   page = await open(ctx, '/charts');
-  await page.waitForSelector('#sourceHead .chart-chips a', { timeout: 8000 });
+  await page.waitForSelector('#sourceHead .genre-chips a', { timeout: 8000 });
+  await page.waitForSelector('#genreInput', { timeout: 8000 });
   const heads = await page.$$eval('#sourceHead h3', hs => hs.map(h => h.textContent));
-  check(heads.join() === 'Worldwide,By country,By genre,From Spotiky', `the charts page: ${heads.join(', ')}`);
+  check(heads.join() === 'Worldwide,By country,By genre,Any scene,From Spotiky', `the charts page: ${heads.join(', ')}`);
   const world = await page.$$eval('#sourceHead h3:first-of-type + .chart-list a', as => as.map(a => [a.getAttribute('href'), a.firstChild.textContent]));
   check(world.map(w => w[1]).join() === 'Top 50, worldwide,Top Songs, worldwide,Viral Hits' && world[0][0] === '/playlist/37i9dQZEVXbMDoHDwVN2tF',
     `worldwide: ${world.map(w => w[1]).join(', ')}, each a Spotify playlist with best parts`);
+  const genreLinks = () => page.$$eval('#sourceHead .genre-chips a', as => as.map(a => a.getAttribute('href')));
+  let gl = await genreLinks();
+  check(gl.length >= 45 && gl.includes('/charts/genre/k-pop/us') && /in United States/.test(await text(page, '#sourceHead')),
+    `${gl.length} genres, each today's iTunes chart in the visitor's country (here the United States)`);
   const countries = await page.$$eval('#countryPick option', os => os.length - 1);
   await page.selectOption('#countryPick', 'Canada');
   const canada = await page.$$eval('.country-charts a', as => as.map(a => a.firstChild.textContent));
   check(countries === 68 && canada.join() === 'Top 50, Canada,Top Songs, Canada', `${countries} countries; Canada: ${canada.join(', ')}`);
+  gl = await genreLinks();
+  check(gl.every(h => h.endsWith('/ca')) && /each genre in Canada/.test(await text(page, '#sourceHead')), 'picking Canada makes the genres Canada’s');
+  await page.selectOption('#countryPick', 'South Korea');
+  gl = await genreLinks();
+  check(gl.every(h => h.endsWith('/us')) && /no iTunes Store in South Korea/.test(await text(page, '#sourceHead')), 'a country without an iTunes Store says so, and shows the United States');
+  await page.selectOption('#countryPick', 'Canada');
   const own = await page.$$eval('#sourceHead h3:last-of-type + .chart-list a', as => as.map(a => a.getAttribute('href')));
   check(own.join() === '/charts/test-chart,/charts/vtuber-singers-2026-12', `Spotiky's own charts (a bad name left out): ${own.join(', ')}`);
-  check(await page.$$eval('#sourceHead .chart-chips a', as => as.length) >= 40 && /Last\.fm/.test(await text(page, '#sourceHead')), 'genres to pick, credited to Last.fm');
+  check(await page.$$eval('#sourceHead h3:nth-of-type(4) ~ .chart-chips a', as => as.length) >= 20 && /Last\.fm/.test(await text(page, '#sourceHead')), 'scenes to pick, credited to Last.fm');
   check(await page.isHidden('#rows') && await page.isHidden('#playBtn'), 'no list editor on the charts page');
   await shot(page, 'bestparts-charts', true);
+  await page.click('#sourceHead .genre-chips a:has-text("K-Pop")');
+  await page.waitForSelector('#sourceHead h2:has-text("Top K-Pop songs")', { timeout: 8000 });
+  await page.waitForSelector('#sourceHead details', { timeout: 8000 });
+  await settled(page);
+  r = await rows(page);
+  check(new URL(page.url()).pathname === '/charts/genre/k-pop/ca' && await page.inputValue('#chartCountry') === 'ca', 'K-Pop in Canada, at its own address, with Canada picked');
+  check(r.map(x => x.title).join() === `${S[3].title},${S[1].title}` && /#1$/.test(r[0].note) && /#2$/.test(r[1].note), `the songs in Apple's order: ${r.map(x => x.title + ' ' + x.note.replace('♪ ', '')).join(', ')}`);
+  const about = await text(page, '#sourceHead > p');
+  check(/Today’s iTunes Store chart in Canada\. 2 of its 3 songs are on Spotify/.test(about), `says what it is: "${about}"`);
+  check(/#3 Not On Spotify — Nobody/.test(await page.textContent('#sourceHead .missing-list')), 'and names the song it couldn’t find');
+  await shot(page, 'bestparts-genre', true);
+  await Promise.all([page.waitForURL(/\/charts\/genre\/k-pop\/us$/), page.selectOption('#chartCountry', 'us')]);
+  await page.waitForSelector('#sourceHead details', { timeout: 8000 });
+  check(/in United States/.test(await text(page, '#sourceHead > p')), 'switching the country opens that country’s chart');
+  await page.close();
+  page = await open(ctx, '/charts/genre/k-pop');
+  await page.waitForSelector('#sourceHead details', { timeout: 8000 });
+  check(new URL(page.url()).pathname === '/charts/genre/k-pop/us', 'no country in the address: the visitor’s, written into it');
+  await page.close();
+  page = await open(ctx, '/charts');
+  await page.waitForSelector('#genreInput', { timeout: 8000 });
   await page.click('#sourceHead .chart-chips a:has-text("Nightcore")');
   await page.waitForSelector('#sourceHead h2:has-text("Top Nightcore songs")', { timeout: 8000 });
+  await page.waitForSelector('#sourceHead details', { timeout: 8000 });
   await settled(page);
   r = await rows(page);
   check(r.map(x => x.title).join() === 'Morning,Lights,Harbor' && /#1$/.test(r[0].note) && r[1].start === mmss(S[0].start),
-    `a genre chart: ${r.map(x => x.title + ' ' + x.note.replace('♪ ', '') + ' ' + x.start).join(', ')}`);
-  check(new URL(page.url()).pathname === '/charts/genre/nightcore' && await page.getAttribute('#sourceHead p a', 'href') === 'https://www.last.fm/tag/nightcore/tracks', 'its own address, and a link to Last.fm');
-  await shot(page, 'bestparts-genre');
+    `a scene chart: ${r.map(x => x.title + ' ' + x.note.replace('♪ ', '') + ' ' + x.start).join(', ')}`);
+  check(new URL(page.url()).pathname === '/charts/tag/nightcore' && await page.getAttribute('#sourceHead p a', 'href') === 'https://www.last.fm/tag/nightcore/tracks', 'its own address, and a link to Last.fm');
+  await shot(page, 'bestparts-tag');
   await page.close();
   page = await open(ctx, '/charts/genre/' + encodeURIComponent('made up genre'));
-  await page.waitForSelector('#sourceHead p', { timeout: 8000 });
-  check(/no songs tagged/.test(await text(page, '#sourceHead p')), `a genre Last.fm doesn't have: "${await text(page, '#sourceHead p')}"`);
+  await page.waitForSelector('#sourceHead h2 + p, #sourceHead p', { timeout: 8000 });
+  await page.waitForFunction(() => /tagged|Couldn/.test(document.querySelector('#sourceHead').textContent), null, { timeout: 8000 });
+  check(/no songs tagged/.test(await text(page, '#sourceHead')) && new URL(page.url()).pathname === '/charts/tag/made%20up%20genre',
+    `a genre Apple doesn't chart is looked up as a scene: "${await text(page, '#sourceHead p')}"`);
   await page.close();
   delete env.LASTFM_KEY;
   page = await open(ctx, '/charts');
-  await page.waitForSelector('#sourceHead h3', { timeout: 8000 });
+  await page.waitForSelector('#sourceHead .genre-chips a', { timeout: 8000 });
   await page.waitForTimeout(300);
-  check(!(await page.$('#sourceHead .chart-chips')), 'genre charts not switched on: no genre section');
+  const heads2 = await page.$$eval('#sourceHead h3', hs => hs.map(h => h.textContent));
+  check(heads2.join() === 'Worldwide,By country,By genre,From Spotiky', 'Last.fm not switched on: genres, but no scenes');
   await page.close();
   page = await open(ctx, '/charts/test-chart');
   await page.waitForSelector('#sourceHead h2', { timeout: 8000 });

@@ -65,45 +65,72 @@ of JSON files) on the device itself. Nothing is uploaded.
 
 ## Charts
 
-`spotiky.com/charts` has four parts, and every song in every chart starts at its best part:
+`spotiky.com/charts` has five parts, and every song in every chart starts at its best part:
 
 - **Worldwide** and **By country**: Spotify's own chart playlists, listed in `charts/spotify.json`.
   Top 50 is updated daily and Top Songs weekly, for the world and 68 countries; each opens as
   `spotiky.com/playlist/<ID>`. Viral Hits is picked by Spotify's editors. Spotify's Viral 50
-  playlists stopped updating in October 2026 and are gone, and its genre charts are only on charts.spotify.com behind a
-  login, so neither is here. The playlist IDs don't change; check them now and then (an ID whose
-  embed page says "Page not found" is gone).
-- **By genre**: any genre or scene, `spotiky.com/charts/genre/<tag>` (see below).
+  playlists stopped updating in October 2026 and are gone, and its genre charts are only on
+  charts.spotify.com behind a login, so neither is here. The playlist IDs don't change; check them
+  now and then (an ID whose embed page says "Page not found" is gone). Each country has its code,
+  and `"itunes": false` where Apple has no iTunes Store (Iceland, Morocco, South Korea, Uruguay).
+- **By genre**: Apple's iTunes Store chart for 50 genres, in the country picked above.
+- **Any scene**: Last.fm tags, for what Apple doesn't chart (nightcore, VTuber, phonk…).
 - **From Spotiky**: charts researched by hand, below.
 
-### Genre charts
+### Genre and scene charts
 
-`spotiky.com/charts/genre/nightcore` asks the Worker (`GET /genre?tag=nightcore`), which takes
-Last.fm's 50 most-tagged songs for the tag (`tag.getTopTracks`), finds each on Spotify with
-ListenBrainz's open matching service (`labs.api.listenbrainz.org/spotify-id-from-metadata`, no
-key), and keeps the chart a week in the table `genre_charts`. Songs it can't find are left out.
-The genre buttons are the `GENRES` list in `index.html`, as Last.fm tags (lower case); anything
-else can be typed in. Each visitor can have 20 new charts made an hour; charts already made
-always open.
+`spotiky.com/charts/genre/<genre>/<country>` (`/charts/genre/k-pop/jp`) is Apple's iTunes Store
+chart for the genre in that country, updated daily (`itunes.apple.com/<country>/rss/topsongs/
+limit=100/genre=<id>/json`; Apple publishes these lists for websites to show). The Worker builds
+it (`GET /genre?genre=k-pop&country=jp`) and keeps it 3 hours. The genres are `ITUNES_GENRES` in
+the Worker, with Apple's IDs from `itunes.apple.com/WebObjects/MZStoreServices.woa/ws/genres?id=34`;
+`GET /genre/status` gives them to the page. Without a country the page uses the visitor's.
+Some charts are short because few people buy that genre on iTunes (US Hip-Hop/Rap: about 20).
 
-This needs a Last.fm API key, and since December 1, 2026 Last.fm gives API keys only to Last.fm
-Pro subscribers ($4.99 a month). With Pro: make an API account at last.fm/api/account/create,
-then add its API key to the Worker as the secret `LASTFM_KEY` (Cloudflare → the Worker →
-Settings → Variables and Secrets). Until then the genre section is hidden. Last.fm's API terms: non-commercial use (ask Last.fm before Spotiky makes money from
-these charts), credit Last.fm with a link (the page does), and keep stored Last.fm data under
-100 MB (a chart is a few kilobytes).
+`spotiky.com/charts/tag/<tag>` (`/charts/tag/nightcore`) is Last.fm's 50 most-tagged songs for a
+genre or scene (`tag.getTopTracks`, made again weekly), built by `GET /tag?tag=…` and kept a week.
+The scene buttons are `SCENES` in `index.html`; anything else can be typed in, and
+`/charts/genre/<anything Apple doesn't chart>` opens as a tag.
 
-Free sources tried instead (December 2026), for whoever picks this up:
+Both kinds are names and artists, found on Spotify in this order (`matchSongs` in the Worker):
 
-- ListenBrainz's tag data (`/1/lb-radio/tags`; percent 0 is the most popular, despite its docs)
-  with its listen counts: short, all-time lists that lean on 2000s Last.fm histories, and wrong
-  for internet scenes like nightcore and VTuber.
-- Apple's iTunes Store charts, `itunes.apple.com/<country>/rss/topsongs/limit=100/genre=<id>/json`
-  (genre IDs from `itunes.apple.com/WebObjects/MZStoreServices.woa/ws/genres?id=34`): current,
-  daily, about 50 genres with subgenres, per country. The catch is finding the songs on Spotify:
-  ListenBrainz's matching misses most new releases (0 of Japan's J-Pop top 10), song.link no
-  longer answers without a key, and Spotify's search needs a Development Mode app whose owner has
-  Spotify Premium. With a reliable way to search Spotify, these would make the best genre charts.
+1. Matches saved earlier (table `song_matches`, by lead artist and plain title). Misses are
+   tried again after a day.
+2. ListenBrainz's open matcher (`labs.api.listenbrainz.org/spotify-id-from-metadata`, no key), all
+   songs in one request. It knows most songs older than a few weeks, but few new releases.
+3. Spotify's own search, for what's left, when `SPOTIFY_SEARCH_ID` and `SPOTIFY_SEARCH_SECRET`
+   are set. A Worker request makes at most 50 fetches, so a chart searches 40 songs at most, top
+   ranks first, and is built again 10 minutes later for the rest. Japanese, Korean, Chinese and
+   other non-Latin markets search in their own language; an artist Spotify spells another way
+   (Official髭男dism is OFFICIAL HIGE DANDISM) is found by an exact title of 4 letters or more.
+
+Songs not found are left out of the list and named under "How this chart is made". Each visitor can
+have 30 new charts made an hour; charts already made always open.
+
+Setup:
+
+- Scene charts need a Last.fm API key, and since December 1, 2026 Last.fm gives API keys only to
+  Last.fm Pro subscribers ($4.99 a month). Spotiky's API account is "Spotiky", registered to the
+  Last.fm user spotiky (last.fm/api/accounts). Add its API key to the Worker as the secret
+  `LASTFM_KEY`. Until then the scene section is hidden. Last.fm's API terms: non-commercial use
+  (ask Last.fm before Spotiky makes money from these charts), credit Last.fm with a link (the page
+  does), and keep stored Last.fm data under 100 MB (a chart is a few kilobytes).
+- Spotify search: a Spotify app's Client ID as the variable `SPOTIFY_SEARCH_ID` and its Client
+  secret as the secret `SPOTIFY_SEARCH_SECRET` (developer.spotify.com → Dashboard → the app →
+  Settings). Spotify requires the app's owner to have Premium while the app is in Development
+  Mode. It's a pair of its own so it doesn't switch on account linking (`SPOTIFY_LINK_ID`).
+  `GET /genre/status` says how search is doing: `off`, `ok`, `bad secret`, `refused 403` (Spotify
+  turned the app down), or `busy`.
+- Without either, genre charts still work, with the songs ListenBrainz knows.
+
+A live check against the real services (not part of the test run):
+
+    cd dev/tests/worker && LASTFM_KEY=… SPOTIFY_SEARCH_ID=… SPOTIFY_SEARCH_SECRET=… node live_genres.mjs k-pop:us anime:jp tag:nightcore
+
+ListenBrainz's own tag data (`/1/lb-radio/tags`; percent 0 is the most popular, despite its docs)
+was tried as a free source for genres too: its lists are short, lean on 2000s listening, and are
+wrong for internet scenes, so it isn't used.
 
 ### Spotiky's own charts
 
@@ -143,8 +170,8 @@ Setup script (a stand-in Wrangler and Chrome):
   already done). Or connect Workers Builds once with `node setup.mjs --connect --chrome-profile spotiky`,
   and every push that changes `preview-worker.js` or `wrangler.jsonc` deploys it.
 - Secrets (`PEPPER`, `RESEND_API_KEY`) live only in Cloudflare. Never commit them.
-- Genre charts need `LASTFM_KEY`, which takes Last.fm Pro (see Charts above). The other charts
-  need no setup.
+- Scene charts need `LASTFM_KEY` (Last.fm Pro), and genre charts find brand-new songs with
+  `SPOTIFY_SEARCH_ID` and `SPOTIFY_SEARCH_SECRET` (see Charts above). The other charts need no setup.
 - Best parts need no setup. If LRCLIB ever asks Spotiky to slow down, register a server app on
   lrclib.net and add `LRCLIB_APP_ID` and `LRCLIB_KEY` as Worker secrets for a bigger allowance.
 - Anyone can link their Spotify account to their profile with no setup: Spotiky gives them a code

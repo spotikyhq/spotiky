@@ -12,9 +12,11 @@
 //   GET  /hook?id=TRACK_ID    { id, start, end, from: "people" | "lyrics" | "guess", sure, people }
 //   GET  /spotify/list?id=ID&type=playlist|album   a public Spotify playlist's or album's songs (the
 //                             first 100): { type, id, name, by, image, tracks: [{ id, title, artist, duration }] }
-//   GET  /genre?tag=nightcore the songs Last.fm listeners tag with a genre most, as Spotify songs:
-//                             { tag, name, items: [{ rank, id, title, artist }], built }
-//   GET  /genre/status        { on }: whether genre charts are switched on (LASTFM_KEY is set)
+//   GET  /genre?genre=k-pop&country=us   today's iTunes Store chart for a genre in a country, as Spotify
+//                             songs: { from, genre, country, name, items: [{ rank, id, title, artist }],
+//                             missing: [{ rank, title, artist }] (not found on Spotify), total, built }
+//   GET  /tag?tag=nightcore   the songs Last.fm listeners tag with a genre or scene most, the same shape
+//   GET  /genre/status        { genres: [{ slug, name }], tags (LASTFM_KEY set), search: off | ok | … }
 // Playlists
 //   GET  /playlist?id=5mh     a saved playlist: { id, items, labels, mine }
 //   POST /playlist/suggest    { items } -> an ID and a set of four labels for the playlist
@@ -45,8 +47,11 @@
 //   AI              binding to Workers AI, which suggests codes from what a song is about
 //   RESEND_API_KEY  secret: sends the sign-in codes (resend.com)
 //   PEPPER          secret: long random text mixed into every stored hash. Never change it.
-//   LASTFM_KEY      secret: a Last.fm API key, for genre charts. Off when unset. Since December 2026
-//                   Last.fm gives API keys only to Last.fm Pro subscribers.
+//   LASTFM_KEY      secret: a Last.fm API key, for charts of any genre or scene (/charts/tag/…). Off
+//                   when unset. Since December 2026 Last.fm gives API keys only to Last.fm Pro subscribers.
+//   SPOTIFY_SEARCH_ID, SPOTIFY_SEARCH_SECRET  optional: a Spotify app's Client ID (a variable) and Client
+//                   secret (a secret), so genre charts can find brand-new songs with Spotify's search
+//                   (ListenBrainz knows most others). Its own pair, so it doesn't switch on account linking.
 //   LRCLIB_APP_ID, LRCLIB_KEY  optional: a registered LRCLIB server app (lrclib.net) gets more
 //                   lyrics look-ups a minute than an anonymous one. Best parts work without them.
 //   SPOTIFY_LINK_ID the Spotify app's Client ID, for linking Spotify accounts (not a secret; leave it
@@ -709,6 +714,7 @@ const ROUTES = {
   "GET /hook": getHook,
   "GET /spotify/list": spotifyList,
   "GET /genre": genreChart,
+  "GET /tag": tagChart,
   "GET /genre/status": genreStatus,
   "GET /playlist": getPlaylist,
   "POST /playlist/suggest": suggestPlaylist,
@@ -824,7 +830,9 @@ const SCHEMA = [
      who TEXT NOT NULL, auto INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY (list, track))`,
   `CREATE INDEX IF NOT EXISTS clip_votes_by_track ON clip_votes (track)`,
   // Genre charts, built from Last.fm and ListenBrainz when someone asks, kept a week
-  `CREATE TABLE IF NOT EXISTS genre_charts (tag TEXT PRIMARY KEY, name TEXT NOT NULL, items TEXT NOT NULL, built INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS genre_charts (key TEXT PRIMARY KEY, name TEXT NOT NULL, items TEXT NOT NULL, built INTEGER NOT NULL, extra TEXT)`,
+  // Songs found on Spotify by artist and title (key: folded lead artist|title), and misses (id NULL)
+  `CREATE TABLE IF NOT EXISTS song_matches (key TEXT PRIMARY KEY, id TEXT, via TEXT NOT NULL, checked INTEGER NOT NULL)`,
 ];
 
 // Columns added to tables after they were first made. Each runs once; one already there is skipped.
@@ -2793,7 +2801,7 @@ async function lrclib(path, env) {
 // A title without what versions add: "Song - Remastered 2011" and "Song (feat. X)" are "Song"
 const plainTitle = title => String(title || "")
   .replace(/\s+-\s+(?:.*\b(?:remaster(?:ed)?|version|edit|mix|live|mono|stereo|from)\b.*)$/i, "")
-  .replace(/\s*[([](?:feat\.?|ft\.?|with)\s[^)\]]*[)\]]/gi, "")
+  .replace(/\s*[([](?:feat\.?|ft\.?|featuring|with|from|prod\.?)\s[^)\]]*[)\]]/gi, "")
   .trim() || String(title || "");
 
 // "Song (Sped Up)", "Song - Nightcore", "Nightcore - Song", "Song (slowed + reverb)": which way, and the song
@@ -3037,18 +3045,38 @@ function listCover(e) {
   return any ? { url: any[0], width: null, height: null } : null;
 }
 
-// ---- Genre charts: what Last.fm listeners tag a genre most, as Spotify songs -------------------
-// Any genre or scene, from pop to nightcore: Last.fm's top tracks for the tag (tag.getTopTracks,
-// most-tagged first) become Spotify songs through ListenBrainz's open matching service. Spotify's
-// own genre charts are only shown to people logged in at charts.spotify.com, so they can't be used.
-// A chart is kept a week, then built again the next time someone opens it.
+// ---- Genre charts ------------------------------------------------------------------------------
+// Two kinds, each where it is strongest:
+// - spotiky.com/charts/genre/<genre>/<country>: Apple's iTunes Store chart for one of about 50
+//   genres in one country, updated daily. Apple publishes these lists for websites to show
+//   (performance-partners.apple.com/tools). Kept 3 hours.
+// - spotiky.com/charts/tag/<tag>: any genre or scene Apple doesn't chart (nightcore, VTuber,
+//   phonk…): Last.fm's most-tagged songs for the tag. Needs LASTFM_KEY. Kept a week.
+// Both give names and artists; matchSongs() finds them on Spotify. Spotify's own genre charts are
+// only shown to people logged in at charts.spotify.com, so they can't be used.
 const LASTFM = "https://ws.audioscrobbler.com/2.0/";
 const LB_MATCH = "https://labs.api.listenbrainz.org/spotify-id-from-metadata/json";
-const GENRE_KEEP = 7 * DAY;
-const GENRE_SONGS = 50;            // asked of Last.fm; the ones found on Spotify make the chart
-const GENRE_ONE_BY_ONE = 40;       // if ListenBrainz won't take them all at once (a Worker request makes at most 50 fetches)
-const GENRE_BUILDS_PER_HOUR = 20;  // new charts one visitor can have built in an hour
-const GENRE_CACHE = { "Cache-Control": "public, max-age=3600" };
+const ITUNES_KEEP = 3 * HOUR;
+const ITUNES_RETRY = 10 * 60 * 1000;   // sooner, when songs are left that Spotify search hasn't tried yet
+const TAG_KEEP = 7 * DAY;
+const TAG_SONGS = 50;                  // asked of Last.fm; the ones found on Spotify make the chart
+const GENRE_BUILDS_PER_HOUR = 30;      // new charts one visitor can have built in an hour
+const GENRE_CACHE = { "Cache-Control": "public, max-age=900" };
+
+// Apple's music genres people look for, grouped for the charts page: [address name, Apple's name,
+// Apple's genre ID, group]. IDs from itunes.apple.com/WebObjects/MZStoreServices.woa/ws/genres?id=34
+const ITUNES_GENRES = [
+  ["pop", "Pop", 14, "Pop and rock"], ["alternative", "Alternative", 20, "Pop and rock"], ["indie-pop", "Indie Pop", 100020, "Pop and rock"], ["indie-rock", "Indie Rock", 1004, "Pop and rock"], ["rock", "Rock", 21, "Pop and rock"], ["hard-rock", "Hard Rock", 1152, "Pop and rock"], ["metal", "Metal", 1153, "Pop and rock"], ["emo", "Emo", 100018, "Pop and rock"], ["singer-songwriter", "Singer/Songwriter", 10, "Pop and rock"],
+  ["hip-hop", "Hip-Hop/Rap", 18, "Hip-hop and R&B"], ["rnb", "R&B/Soul", 15, "Hip-hop and R&B"], ["soul", "Soul", 1143, "Hip-hop and R&B"], ["funk", "Funk", 1139, "Hip-hop and R&B"],
+  ["dance", "Dance", 17, "Dance and electronic"], ["electronic", "Electronic", 7, "Dance and electronic"], ["house", "House", 1048, "Dance and electronic"], ["techno", "Techno", 1050, "Dance and electronic"], ["drum-and-bass", "Drum & Bass", 1049, "Dance and electronic"], ["dubstep", "Dubstep", 100014, "Dance and electronic"], ["trance", "Trance", 1051, "Dance and electronic"], ["ambient", "Ambient", 1056, "Dance and electronic"],
+  ["k-pop", "K-Pop", 51, "Asia"], ["j-pop", "J-Pop", 27, "Asia"], ["anime", "Anime", 29, "Asia"], ["c-pop", "C-Pop", 1250, "Asia"], ["bollywood", "Bollywood", 1263, "Asia"], ["indian-pop", "Indian Pop", 1185, "Asia"],
+  ["latin", "Latin", 12, "Latin"], ["urbano-latino", "Urbano Latino", 1119, "Latin"], ["pop-latino", "Pop Latino", 1117, "Latin"], ["musica-mexicana", "Música Mexicana", 1123, "Latin"], ["brazilian", "Brazilian", 1122, "Latin"],
+  ["afrobeats", "Afrobeats", 100051, "Africa and the Middle East"], ["amapiano", "Amapiano", 42, "Africa and the Middle East"], ["african", "African", 1203, "Africa and the Middle East"], ["arabic", "Arabic", 1197, "Africa and the Middle East"], ["turkish", "Turkish", 1300, "Africa and the Middle East"],
+  ["french-pop", "French Pop", 50000064, "Europe"], ["german-pop", "German Pop", 50000066, "Europe"],
+  ["country", "Country", 6, "More"], ["reggae", "Reggae", 24, "More"], ["jazz", "Jazz", 11, "More"], ["blues", "Blues", 2, "More"], ["classical", "Classical", 5, "More"], ["soundtrack", "Soundtrack", 16, "More"], ["video-game", "Video Game", 100032, "More"], ["disney", "Disney", 50000063, "More"], ["christian", "Christian", 22, "More"], ["holiday", "Holiday", 8, "More"], ["kids", "Children’s Music", 4, "More"],
+];
+const itunesGenre = slug => ITUNES_GENRES.find(g => g[0] === slug) || null;
+const COUNTRY_RE = /^[a-z]{2}$/;
 
 // A tag as Last.fm keeps it: lower case, single spaces. Letters in any script, numbers, & ' + . -
 function genreTag(raw) {
@@ -3057,98 +3085,309 @@ function genreTag(raw) {
 }
 
 async function genreStatus({ env }) {
-  return json({ on: !!env.LASTFM_KEY }, 200, { "Cache-Control": "public, max-age=300" });
+  const search = spotifySearchOn(env) ? (await spotifySearchState(env)) : "off";
+  return json({ genres: ITUNES_GENRES.map(([slug, name, , group]) => ({ slug, name, group })), tags: !!env.LASTFM_KEY, search },
+    200, { "Cache-Control": "public, max-age=300" });
 }
 
+// GET /genre?genre=k-pop&country=us: today's iTunes chart for the genre, as Spotify songs
 async function genreChart({ url, request, env }) {
   if (!env.DB) return notSetUp();
-  const db = env.DB;
+  const genre = itunesGenre(String(url.searchParams.get("genre") || "").toLowerCase());
+  const country = String(url.searchParams.get("country") || "").toLowerCase();
+  if (!genre) return json({ error: "Spotiky has no chart for that genre" }, 400);
+  if (!COUNTRY_RE.test(country)) return json({ error: "That isn't a country code" }, 400);
+  return keptOrBuilt(env, request, `itunes:${genre[0]}:${country}`, row => {
+    const age = Date.now() - row.built, extra = JSON.parse(row.extra || "{}");
+    return age < (extra.pending ? ITUNES_RETRY : ITUNES_KEEP);
+  }, () => buildItunes(genre, country, env));
+}
+
+// GET /tag?tag=nightcore: the songs Last.fm listeners tag with it most, as Spotify songs
+async function tagChart({ url, request, env }) {
+  if (!env.DB) return notSetUp();
   const tag = genreTag(url.searchParams.get("tag"));
   if (!tag) return json({ error: "That isn't a genre Spotiky can look up" }, 400);
-  const kept = await db.prepare("SELECT * FROM genre_charts WHERE tag = ?").bind(tag).first();
-  if (kept && Date.now() - kept.built < GENRE_KEEP) return json(genreReply(kept), 200, GENRE_CACHE);
-  if (!env.LASTFM_KEY) return kept ? json(genreReply(kept), 200, GENRE_CACHE) : json({ error: "Genre charts aren't switched on yet", off: true }, 503);
+  const fresh = row => Date.now() - row.built < TAG_KEEP;
+  if (!env.LASTFM_KEY) {
+    const kept = await env.DB.prepare("SELECT * FROM genre_charts WHERE key = ?").bind("tag:" + tag).first();
+    return kept ? json(chartReply(kept), 200, GENRE_CACHE) : json({ error: "Charts for any genre aren't switched on yet", off: true }, 503);
+  }
+  return keptOrBuilt(env, request, "tag:" + tag, fresh, () => buildTag(tag, env));
+}
+
+// A chart from the database while fresh; else built now, unless this visitor has built too many
+// lately or the source is down, when the old one (if any) is better than nothing
+async function keptOrBuilt(env, request, key, fresh, build) {
+  const db = env.DB;
+  const kept = await db.prepare("SELECT * FROM genre_charts WHERE key = ?").bind(key).first();
+  if (kept && fresh(kept)) return json(chartReply(kept), 200, GENRE_CACHE);
   if (!(await allow(db, "genre:" + (await ipKey(request, env)), GENRE_BUILDS_PER_HOUR, HOUR))) {
-    return kept ? json(genreReply(kept), 200, GENRE_CACHE) : json({ error: "Too many charts made from here. Try again in a while." }, 429);
+    return kept ? json(chartReply(kept), 200, GENRE_CACHE) : json({ error: "Too many charts made from here. Try again in a while." }, 429);
   }
   let built;
   try {
-    built = await buildGenre(tag, env);
+    built = await build();
   } catch (err) {
-    console.log(`Couldn't build the ${tag} chart: ${err}`);
-    return kept ? json(genreReply(kept), 200, GENRE_CACHE) : json({ error: "Couldn't make this chart right now. Try again in a minute." }, 503);
+    console.log(`Couldn't build the chart ${key}: ${err}`);
+    return kept ? json(chartReply(kept), 200, GENRE_CACHE) : json({ error: "Couldn't make this chart right now. Try again in a minute." }, 503);
   }
-  if (!built.items.length) return json({ error: `Last.fm has no songs tagged “${tag}” that Spotiky could find on Spotify`, none: true }, 404);
-  const row = { tag, name: built.name, items: JSON.stringify(built.items), built: Date.now() };
-  await db.prepare(`INSERT INTO genre_charts (tag, name, items, built) VALUES (?, ?, ?, ?)
-    ON CONFLICT (tag) DO UPDATE SET name = excluded.name, items = excluded.items, built = excluded.built`).bind(row.tag, row.name, row.items, row.built).run();
-  return json(genreReply(row), 200, GENRE_CACHE);
+  if (built.none) return json({ error: built.none, none: true }, 404);
+  const row = { key, name: built.name, items: JSON.stringify(built.items), built: Date.now(), extra: JSON.stringify(built.extra || {}) };
+  await db.prepare(`INSERT INTO genre_charts (key, name, items, built, extra) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (key) DO UPDATE SET name = excluded.name, items = excluded.items, built = excluded.built, extra = excluded.extra`)
+    .bind(row.key, row.name, row.items, row.built, row.extra).run();
+  return json(chartReply(row), 200, GENRE_CACHE);
 }
 
-const genreReply = row => ({ tag: row.tag, name: row.name, items: JSON.parse(row.items), built: row.built, from: "lastfm" });
+function chartReply(row) {
+  const [kind, a, b] = row.key.split(":");
+  const extra = JSON.parse(row.extra || "{}");
+  const base = { name: row.name, items: JSON.parse(row.items), built: row.built, missing: extra.missing || [], total: extra.total || 0 };
+  return kind === "itunes" ? { from: "itunes", genre: a, country: b, ...base } : { from: "lastfm", tag: row.key.slice(4), ...base };
+}
 
-async function buildGenre(tag, env) {
-  const res = await fetch(`${LASTFM}?method=tag.gettoptracks&tag=${enc(tag)}&limit=${GENRE_SONGS}&api_key=${enc(env.LASTFM_KEY)}&format=json`,
+async function buildItunes([slug, name, id], country, env) {
+  const res = await fetch(`https://itunes.apple.com/${country}/rss/topsongs/limit=100/genre=${id}/json`, { headers: { "User-Agent": LRCLIB_AGENT } });
+  if (res.status === 400 || res.status === 404) return { none: "Apple has no iTunes Store in that country" };
+  if (!res.ok) throw new Error(`iTunes said ${res.status}`);
+  const feed = ((await res.json().catch(() => null)) || {}).feed;
+  if (!feed) throw new Error("iTunes sent no chart");
+  const raw = feed.entry;
+  const entries = Array.isArray(raw) ? raw : raw ? [raw] : [];   // one song comes as an object, not a list
+  const label = (o, k) => String((o && o[k] && o[k].label) || "").trim().slice(0, 200);
+  const songs = entries.map((e, i) => ({ rank: i + 1, title: label(e, "im:name"), artist: label(e, "im:artist") })).filter(s => s.title && s.artist);
+  if (!songs.length) return { none: `Apple has no ${name} chart in this country today` };
+  const { ids, pending } = await matchSongs(songs, env, country);
+  return chartFrom(name, songs, ids, { pending });
+}
+
+async function buildTag(tag, env) {
+  const res = await fetch(`${LASTFM}?method=tag.gettoptracks&tag=${enc(tag)}&limit=${TAG_SONGS}&api_key=${enc(env.LASTFM_KEY)}&format=json`,
     { headers: { "User-Agent": LRCLIB_AGENT } });
   const data = await res.json().catch(() => null);
   if (!data) throw new Error(`Last.fm said ${res.status}`);
   if (data.error) {
-    if (data.error === 6) return { name: tag, items: [] };   // no such tag
+    if (data.error === 6) return { none: `Last.fm has no songs tagged “${tag}”` };
     throw new Error(`Last.fm error ${data.error}: ${data.message}`);
   }
   const raw = data.tracks && data.tracks.track;
   const list = Array.isArray(raw) ? raw : raw ? [raw] : [];   // Last.fm sends one song as an object, not a list
-  const tracks = list.map((t, i) => ({
+  const songs = list.map((t, i) => ({
     rank: Number(t && t["@attr"] && t["@attr"].rank) || i + 1,
     title: String((t && t.name) || "").trim().slice(0, 200),
     artist: String((t && t.artist && t.artist.name) || "").trim().slice(0, 200),
   })).filter(t => t.title && t.artist);
-  const ids = await spotifyIdsFor(tracks);
-  const items = [], seen = new Set();
-  tracks.forEach((t, i) => {
-    if (!ids[i] || seen.has(ids[i])) return;
-    seen.add(ids[i]);
-    items.push({ rank: t.rank, id: ids[i], title: t.title, artist: t.artist });
-  });
+  if (!songs.length) return { none: `Last.fm has no songs tagged “${tag}”` };
+  const { ids } = await matchSongs(songs, env, null);
   const name = String((data.tracks && data.tracks["@attr"] && data.tracks["@attr"].tag) || tag).slice(0, 40);
-  return { name, items };
+  const built = chartFrom(name, songs, ids, {});
+  if (!built.items.length) return { none: `Spotiky couldn't find Last.fm's “${tag}” songs on Spotify` };
+  return built;
 }
 
-// Spotify IDs for songs known by artist and title, from ListenBrainz (its matcher wants an album
-// name too, but finds songs without one). All at once when it takes a list; else one at a time.
-async function spotifyIdsFor(tracks) {
-  const rows = tracks.map(t => ({ artist_name: t.artist, release_name: "x", track_name: t.title }));
+// Chart rows in rank order: the songs found on Spotify, and the names of the ones that weren't
+function chartFrom(name, songs, ids, extra) {
+  const items = [], missing = [], seen = new Set();
+  songs.forEach((s, i) => {
+    if (!ids[i]) return missing.push({ rank: s.rank, title: s.title, artist: s.artist });
+    if (seen.has(ids[i])) return;
+    seen.add(ids[i]);
+    items.push({ rank: s.rank, id: ids[i], title: s.title, artist: s.artist });
+  });
+  return { name, items, extra: { ...extra, missing: missing.slice(0, 100), total: songs.length } };
+}
+
+// ---- Finding songs on Spotify by name ------------------------------------------------------------
+// In order: matches saved earlier (table song_matches), ListenBrainz's open matcher (all at once;
+// it knows most songs older than a few weeks), then Spotify's own search for what's left, when
+// SPOTIFY_SEARCH_ID and SPOTIFY_SEARCH_SECRET are set. A Worker request makes at most 50 fetches, so search
+// takes the top songs first and leaves the rest for the next build (that's "pending").
+const MATCH_KEEP = 180 * DAY;
+const MISS_RETRY = DAY;
+const SEARCH_BUDGET = 40;
+const SEARCH_AT_ONCE = 4;
+
+const fold = s => String(s || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+// plainTitle (with the lyrics code): "Love is Blind (feat. Jung Kook)" → "Love is Blind"
+// "HUNTR/X, EJAE & REI AMI" → "HUNTR/X"
+const leadArtist = a => String(a || "").split(/\s*,\s*|\s+&\s+|\s+(?:feat\.?|ft\.?|featuring|x|×|with|and)\s+/i)[0].trim() || String(a || "").trim();
+const songKey = s => `${fold(leadArtist(s.artist))}|${fold(plainTitle(s.title))}`;
+
+async function matchSongs(songs, env, country) {
+  const db = env.DB;
+  const keys = songs.map(songKey);
+  const ids = new Array(songs.length).fill(null);
+  const saved = new Map();
+  const unique = [...new Set(keys)];
+  for (let i = 0; i < unique.length; i += 90) {   // D1 takes 100 values a query
+    const part = unique.slice(i, i + 90);
+    const { results } = await db.prepare(`SELECT key, id, via, checked FROM song_matches WHERE key IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+    for (const r of results || []) saved.set(r.key, r);
+  }
+  const search = spotifySearchOn(env);
+  const now = Date.now();
+  const todo = [];
+  keys.forEach((k, i) => {
+    const r = saved.get(k);
+    if (r && r.id && now - r.checked < MATCH_KEEP) ids[i] = r.id;
+    else if (r && !r.id && now - r.checked < MISS_RETRY && (r.via === "spotify" || !search)) { /* missed lately: leave it */ }
+    else todo.push(i);
+  });
+  const found = [];   // [key, id or null, via]
+  if (todo.length) {
+    const lb = await listenBrainzIds(todo.map(i => songs[i]));
+    todo.forEach((i, j) => { if (lb[j]) { ids[i] = lb[j]; found.push([keys[i], lb[j], "listenbrainz"]); } });
+  }
+  let left = todo.filter(i => !ids[i]);
+  let pending = false;
+  if (left.length && search) {
+    const done = new Set();
+    try {
+      const token = await spotifyAccess(env);
+      let next = 0, spent = 0;
+      const worker = async () => {
+        while (next < left.length && spent < SEARCH_BUDGET) {
+          const i = left[next++];
+          const r = await spotifySearch(token, songs[i], country, () => (spent < SEARCH_BUDGET ? ++spent > 0 : false));
+          done.add(i);
+          if (r) ids[i] = r;
+          found.push([keys[i], r, "spotify"]);
+        }
+      };
+      await Promise.all(Array.from({ length: SEARCH_AT_ONCE }, worker));
+      await noteSearch(db, "ok");
+    } catch (err) {
+      if (err instanceof SearchStop) await noteSearch(db, err.state);
+      else throw err;
+    }
+    pending = left.some(i => !done.has(i));
+    left = left.filter(i => !done.has(i));
+  }
+  for (const i of left) found.push([keys[i], null, "listenbrainz"]);
+  const latest = new Map(found.map(f => [f[0], f]));   // one row a song
+  const writes = [...latest.values()].map(([k, id, via]) => db.prepare(`INSERT INTO song_matches (key, id, via, checked) VALUES (?, ?, ?, ?)
+    ON CONFLICT (key) DO UPDATE SET id = excluded.id, via = excluded.via, checked = excluded.checked`).bind(k, id, via, now));
+  for (let i = 0; i < writes.length; i += 50) await db.batch(writes.slice(i, i + 50));
+  // a song found later in the list counts for the same song elsewhere in it
+  const byKey = new Map(keys.map((k, i) => [k, ids[i]]).filter(([, id]) => id));
+  keys.forEach((k, i) => { if (!ids[i] && byKey.has(k)) ids[i] = byKey.get(k); });
+  return { ids, pending };
+}
+
+// Spotify IDs for songs known by artist and title, from ListenBrainz in one request
+async function listenBrainzIds(songs) {
+  const rows = songs.map(s => ({ artist_name: s.artist, release_name: "x", track_name: s.title }));   // it wants an album, but finds songs without one
   const first = r => (r && Array.isArray(r.spotify_track_ids) && ID_RE.test(r.spotify_track_ids[0] || "")) ? r.spotify_track_ids[0] : null;
-  const key = (a, t) => `${String(a || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")}\u0000${String(t || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")}`;
+  const key = (a, t) => `${fold(a)}\u0000${fold(t)}`;
   try {
     const res = await fetch(LB_MATCH, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": LRCLIB_AGENT }, body: JSON.stringify(rows) });
-    if (res.ok) {
-      const out = await res.json();
-      if (Array.isArray(out) && out.length) {
-        const found = new Map(out.filter(r => r && first(r)).map(r => [key(r.artist_name, r.track_name), first(r)]));
-        // matched by name; if the answer names songs differently but has one row per song, by place
-        const ids = rows.map((r, i) => found.get(key(r.artist_name, r.track_name)) || (out.length === rows.length ? first(out[i]) : null));
-        if (ids.some(Boolean)) return ids;
-      }
-    }
+    if (!res.ok) return rows.map(() => null);
+    const out = await res.json();
+    if (!Array.isArray(out)) return rows.map(() => null);
+    const found = new Map(out.filter(r => r && first(r)).map(r => [key(r.artist_name, r.track_name), first(r)]));
+    // matched by name; if the answer names songs differently but has one row per song, by place
+    return rows.map((r, i) => found.get(key(r.artist_name, r.track_name)) || (out.length === rows.length ? first(out[i]) : null));
   } catch (err) {
-    // one at a time below
+    console.log(`ListenBrainz matching failed: ${err}`);
+    return rows.map(() => null);
   }
-  const ids = new Array(rows.length).fill(null);
-  let next = 0;
-  const one = async () => {
-    while (next < Math.min(rows.length, GENRE_ONE_BY_ONE)) {
-      const i = next++;
-      try {
-        const r = await fetch(`${LB_MATCH}?${new URLSearchParams(rows[i])}`, { headers: { "User-Agent": LRCLIB_AGENT } });
-        if (r.ok) ids[i] = first((await r.json())[0]);
-      } catch (err) {
-        // that one stays unmatched
-      }
-    }
-  };
-  await Promise.all([one(), one(), one(), one()]);
-  return ids;
+}
+
+// ---- Spotify search (client credentials) ---------------------------------------------------------
+class SearchStop extends Error {
+  constructor(state) { super(state); this.state = state; }
+}
+const searchApp = env => {
+  const id = String(env.SPOTIFY_SEARCH_ID || "").trim(), secret = String(env.SPOTIFY_SEARCH_SECRET || "").trim();
+  return /^[0-9a-f]{32}$/i.test(id) && secret ? { id, secret } : null;
+};
+const spotifySearchOn = env => !!searchApp(env);
+let searchToken = null;   // { app, value, until }, kept while this Worker instance lives
+
+async function spotifyAccess(env) {
+  const { id, secret } = searchApp(env);
+  const app = `${id}:${secret}`;   // a new secret means a new sign-in
+  if (searchToken && searchToken.app === app && searchToken.until > Date.now() + 60000) return searchToken.value;
+  const res = await fetch(`${SPOTIFY_ACCOUNTS}/api/token`, {
+    method: "POST",
+    headers: { "Authorization": "Basic " + btoa(`${id}:${secret}`), "Content-Type": "application/x-www-form-urlencoded" },
+    body: "grant_type=client_credentials",
+  });
+  if (!res.ok) throw new SearchStop(res.status === 400 || res.status === 401 ? "bad secret" : `refused ${res.status}`);
+  const data = await res.json();
+  searchToken = { app, value: data.access_token, until: Date.now() + (Number(data.expires_in) || 3600) * 1000 };
+  return searchToken.value;
+}
+
+// The Spotify ID for a song, or null. First a search with artist and title as fields, which Spotify
+// matches against its own spellings of the artist, so then the title alone has to match; then a
+// plain search, where the artist has to match too. An artist in another script (Official髭男dism is
+// OFFICIAL HIGE DANDISM to Spotify) may still miss both: then the title alone, which must match
+// exactly and be long enough not to be some other song's. Names come back in the country's language
+// where it isn't written in Latin letters, the way Apple's chart for that country spells them.
+const SEARCH_LANGS = { jp: "ja", kr: "ko", tw: "zh-TW", hk: "zh-HK", th: "th", sa: "ar", ae: "ar", eg: "ar", il: "he", gr: "el", ua: "uk", by: "ru", bg: "bg" };
+const notLatin = s => /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(String(s || ""));
+
+async function spotifySearch(token, song, country, spend) {
+  const title = plainTitle(song.title), artist = leadArtist(song.artist);
+  const queries = [[`track:${title} artist:${artist}`, "title"], [`${title} ${artist}`, "both"]];
+  if (notLatin(artist) && notLatin(title) && fold(title).length >= 4) queries.push([`track:${title}`, "exact"]);
+  const lang = country && SEARCH_LANGS[country];
+  for (const [q, need] of queries) {
+    if (!spend()) return null;
+    const res = await fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: "track", limit: "5", ...(country ? { market: country.toUpperCase() } : {}) })}`,
+      { headers: { "Authorization": `Bearer ${token}`, ...(lang ? { "Accept-Language": lang } : {}) } });
+    if (res.status === 429) throw new SearchStop("busy");
+    if (res.status === 401) { searchToken = null; throw new SearchStop("token expired"); }
+    if (res.status === 403) throw new SearchStop("refused 403");
+    if (!res.ok) throw new SearchStop(`refused ${res.status}`);
+    const data = await res.json().catch(() => null);
+    const tracks = (data && data.tracks && Array.isArray(data.tracks.items)) ? data.tracks.items : [];
+    const id = bestTrack(tracks, title, song.artist, need);
+    if (id) return id;
+  }
+  return null;
+}
+
+// need: "title" (the title matches), "both" (title and an artist), "exact" (the title, letter for letter)
+function bestTrack(tracks, title, artists, need) {
+  const want = fold(title), names = String(artists || "").split(/\s*,\s*|\s+&\s+|\s+(?:feat\.?|ft\.?|featuring|x|×|with|and)\s+/i).map(fold).filter(Boolean);
+  let best = null, bestScore = 0;
+  for (const t of tracks) {
+    if (!t || !ID_RE.test(t.id || "")) continue;
+    const got = fold(plainTitle(t.name));
+    const near = got && want && (got.startsWith(want) || want.startsWith(got)) && Math.min(got.length, want.length) / Math.max(got.length, want.length) >= 0.6;
+    const sameTitle = got === want ? 1 : near && need !== "exact" ? 0.9 : 0;
+    if (!sameTitle) continue;
+    const artistOk = (t.artists || []).some(a => { const n = fold(a && a.name); return n && names.some(w => w === n || (w.length >= 3 && n.length >= 3 && (w.includes(n) || n.includes(w)))); });
+    if (need === "both" && !artistOk) continue;
+    const score = sameTitle + (artistOk ? 1 : 0);
+    if (score > bestScore) { best = t.id; bestScore = score; }   // ties keep Spotify's own order
+  }
+  return best;
+}
+
+// Whether search works, as the last build found it; asked of Spotify when nothing is known
+async function noteSearch(db, state) {
+  await db.prepare(`INSERT INTO genre_charts (key, name, items, built, extra) VALUES ('~search', ?, '[]', ?, '{}')
+    ON CONFLICT (key) DO UPDATE SET name = excluded.name, built = excluded.built`).bind(state, Date.now()).run();
+}
+async function spotifySearchState(env) {
+  if (!env.DB) return "unknown";
+  const row = await env.DB.prepare("SELECT name, built FROM genre_charts WHERE key = '~search'").first().catch(() => null);
+  if (row && Date.now() - row.built < 6 * HOUR) return row.name;
+  try {
+    const token = await spotifyAccess(env);
+    const id = await spotifySearch(token, { title: "Bohemian Rhapsody", artist: "Queen" }, "us", () => true);
+    const state = id ? "ok" : "no results";
+    await noteSearch(env.DB, state);
+    return state;
+  } catch (err) {
+    const state = err instanceof SearchStop ? err.state : "unknown";
+    await noteSearch(env.DB, state).catch(() => {});
+    return state;
+  }
 }
 
 // ---- Song details ------------------------------------------------------------------------
@@ -3397,10 +3636,12 @@ function pageRoute(url) {
   const at = path.match(/^\/@([a-z0-9._]{3,20})\/?$/i);
   if (at) return { kind: "profile", handle: at[1].toLowerCase() };
   if (/^\/charts\/?$/i.test(path)) return { kind: "page", card: CHARTS_CARD };
-  const genre = path.match(/^\/charts\/genre\/([^/]{1,120})\/?$/i);
-  if (genre) {
-    const tag = genreTag(genre[1].replace(/\+/g, " "));
-    return tag ? { kind: "genre", tag } : null;
+  const genre = path.match(/^\/charts\/genre\/([a-z0-9-]{1,40})(?:\/([a-z]{2}))?\/?$/i);
+  if (genre && itunesGenre(genre[1].toLowerCase())) return { kind: "genre", genre: itunesGenre(genre[1].toLowerCase()), country: (genre[2] || "").toLowerCase() };
+  const tagged = path.match(/^\/charts\/(?:tag|genre)\/([^/]{1,120})\/?$/i);   // /charts/genre/<not an Apple genre> is a tag too
+  if (tagged) {
+    const tag = genreTag(tagged[1].replace(/\+/g, " "));
+    return tag ? { kind: "tag", tag } : null;
   }
   const chart = path.match(/^\/charts\/([a-z0-9-]{1,80})\/?$/);
   if (chart) return { kind: "chart", slug: chart[1] };
@@ -3456,7 +3697,7 @@ async function previewFor(route, env) {
   if (route.kind === "track") return trackCard(route, null, db);
   if (route.kind === "spotify") return spotifyListCard(route);
   if (route.kind === "chart") return chartCard(route.slug);
-  if (route.kind === "genre") return genreCard(route.tag, db);
+  if (route.kind === "genre" || route.kind === "tag") return genreCard(route, db);
   if (!db) throw new Error("No database");
   if (route.kind === "code") {
     const id = await trackForCode(db, route.code);
@@ -3570,16 +3811,23 @@ async function chartCard(slug) {
   };
 }
 
-// spotiky.com/charts/genre/<tag>: the chart as it was last built, if it has been
-async function genreCard(tag, db) {
-  const row = db ? await db.prepare("SELECT * FROM genre_charts WHERE tag = ?").bind(tag).first() : null;
-  if (!row) return fallbackCard({ kind: "genre", tag });
+// spotiky.com/charts/genre/<genre>/<country> and /charts/tag/<tag>: the chart as it was last built
+const countryName = code => { try { return new Intl.DisplayNames(["en"], { type: "region" }).of(code.toUpperCase()); } catch (err) { return code.toUpperCase(); } };
+function genreTitle(route) {
+  if (route.kind === "tag") return `Top ${route.tag} songs`;
+  return `Top ${route.genre[1]} songs` + (route.country ? ` in ${countryName(route.country)}` : "");
+}
+async function genreCard(route, db) {
+  const key = route.kind === "tag" ? "tag:" + route.tag : route.country ? `itunes:${route.genre[0]}:${route.country}` : null;
+  const row = key && db ? await db.prepare("SELECT * FROM genre_charts WHERE key = ?").bind(key).first() : null;
+  if (!row) return fallbackCard(route);
   const items = JSON.parse(row.items);
   const cover = items[0] ? await songDetails(items[0].id).catch(() => null) : null;
+  const what = route.kind === "tag" ? `${items.length} songs Last.fm listeners tag ${row.name}` : `${items.length} songs from today’s iTunes chart`;
   return {
     type: "music.playlist",
-    title: `Top ${row.name} songs, the best parts`,
-    description: [`${items.length} songs Last.fm listeners tag ${row.name}, each at its best part`, items.slice(0, 3).map(i => i.title).join(", ")].filter(Boolean).join(" · "),
+    title: `${route.kind === "tag" ? `Top ${row.name} songs` : genreTitle(route)}, the best parts`,
+    description: [`${what}, each at its best part`, items.slice(0, 3).map(i => i.title).join(", ")].filter(Boolean).join(" · "),
     image: cover && cover.image ? { ...cover.image, alt: `Cover art for ${cover.title}` } : null,
     color: GREEN,
   };
@@ -3587,7 +3835,8 @@ async function genreCard(tag, db) {
 
 function fallbackCard(route) {
   if (route.kind === "page") return route.card;
-  if (route.kind === "genre") return { type: "music.playlist", title: `Top ${route.tag} songs, the best parts`, description: "The songs Last.fm listeners tag this genre most, each at its best part.", color: GREEN };
+  if (route.kind === "tag") return { type: "music.playlist", title: `${genreTitle(route)}, the best parts`, description: "The songs Last.fm listeners tag this genre most, each at its best part.", color: GREEN };
+  if (route.kind === "genre") return { type: "music.playlist", title: `${genreTitle(route)}, the best parts`, description: "Today’s iTunes chart for the genre, each song at its best part.", color: GREEN };
   if (route.kind === "spotify") return { type: "music.playlist", title: `The best parts of a Spotify ${route.type}`, description: "Each song plays from its best part.", color: GREEN };
   if (route.kind === "chart") return { type: "music.playlist", title: "A Spotiky chart", description: "The songs everyone's playing, each at its best part.", color: GREEN };
   if (route.kind === "profile") return { type: "profile", title: `@${route.handle} on Spotiky`, description: "Playlists and clips on Spotiky.", color: GREEN };
