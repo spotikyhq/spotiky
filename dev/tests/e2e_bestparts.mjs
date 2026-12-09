@@ -286,7 +286,7 @@ addListener(e,f){if(e==='playback_update')cb=f;}};
   page = await open(ctx, '/charts');
   await page.waitForSelector('#sourceHead .genre-chips a', { timeout: 8000 });
   await page.waitForSelector('#genreInput', { timeout: 8000 });
-  const heads = await page.$$eval('#sourceHead h3', hs => hs.map(h => h.textContent));
+  const heads = (await page.$$eval('#sourceHead h3', hs => hs.map(h => h.textContent))).filter(h => h !== 'Trending on Spotiky');   // there once songs have played
   check(heads.join() === 'Worldwide,By country,By genre,Any scene,From Spotiky', `the charts page: ${heads.join(', ')}`);
   const world = await page.$$eval('#sourceHead h3:first-of-type + .chart-list a', as => as.map(a => [a.getAttribute('href'), a.firstChild.textContent]));
   check(world.map(w => w[1]).join() === 'Top 50, worldwide,Top Songs, worldwide,Viral Hits' && world[0][0] === '/playlist/37i9dQZEVXbMDoHDwVN2tF',

@@ -29,7 +29,7 @@ Worker (Node 22+, no installs; a stand-in D1 database runs the real SQL). The te
 of the template, without the `/audio` route:
 
     python3 -I dev/codedata/build_worker.py dev/tests/worker/worker.mjs
-    cd dev/tests/worker && for t in test test_ids test_share test_accounts test_collection test_previews test_profiles test_spotify test_spotify_proof test_hooks test_genres; do node $t.mjs; done
+    cd dev/tests/worker && for t in test test_ids test_share test_accounts test_collection test_previews test_profiles test_spotify test_spotify_proof test_hooks test_genres test_party test_trending test_search; do node $t.mjs; done
 
 Browser (Playwright and Chrome):
 
@@ -40,9 +40,10 @@ Browser (Playwright and Chrome):
     NODE_PATH=$(npm root -g) node e2e_collection.mjs ../.. [screenshot-folder]
     NODE_PATH=$(npm root -g) node e2e_profile.mjs ../.. [screenshot-folder]
     NODE_PATH=$(npm root -g) node e2e_bestparts.mjs ../.. [screenshot-folder]
+    NODE_PATH=$(npm root -g) node e2e_party.mjs ../.. [screenshot-folder]
     NODE_PATH=$(npm root -g) node e2e_autostart.js ../../index.html
 
-`e2e_collection.mjs`, `e2e_profile.mjs` and `e2e_bestparts.mjs` run the page against the real
+`e2e_collection.mjs`, `e2e_profile.mjs`, `e2e_bestparts.mjs` and `e2e_party.mjs` run the page against the real
 Worker code, so they need the `worker.mjs` build above.
 
 ## Best parts
@@ -63,9 +64,111 @@ playlists to an app in Development Mode.
 Your most-played songs: the page reads Spotify's data download (Extended streaming history, a zip
 of JSON files) on the device itself. Nothing is uploaded.
 
+A listener's pick: while a song plays, its row has **★ Best part** beside Start here and End here.
+One tap sends the row's clip as that listener's pick (`POST /pick`): one pick a person for a song,
+kept in `clip_votes` as the list `pick:<who>`, where who is the account when signed in and
+otherwise the scrambled key the rate limits use. Picks count with saved playlists' clips, so two
+listeners near the same spot make it the song's best part for everyone, and one pick beats a guess.
+Rows say where a best part came from: "picked by 3 listeners", "the chorus", or "best guess".
+
+## Search by name
+
+Text typed into a song box that reads as a name, and not as a link, an ID or a code, is looked
+up by name (`nameLike` in the page, `GET /search?q=…` in the Worker). The songs found (8 at most)
+show under the row: a click, or the arrow keys and Enter, puts one in the row at its best part,
+and the next row is ready. Enter alone takes the first, even before the answer is in. Chinese
+characters and emoji are tried as a code first, and as a name when no song has that code; the
+same goes for a name that looks like a playlist's short link (`505`). A pasted name stays one
+name, where pasted links are a song each (`pastedName`).
+
+The Worker asks Spotify's search when the search app is set up (`SPOTIFY_SEARCH_ID`,
+`SPOTIFY_SEARCH_SECRET`) and answering, with the visitor's country as the market. Otherwise it
+asks Apple (iTunes Search, no key) and matches each song to its Spotify ID with the genre
+charts' matcher; those come without covers, which the page gets from Spotify once one is picked.
+Apple's order often has remixes and covers first, so `appleOrder` puts songs whose whole title
+is in the search first, then the artist the search names, then the artist with the most of the
+songs found, then plain titles. A country
+whose store has nothing (South Korea's has no songs) is asked again in the US store.
+`node live_search.mjs "blinding lights" jp:夜に駆ける` (in `dev/tests/worker`) tries it on the real services.
+After Spotify says no, it's left alone for a while (30 seconds when busy, 5 minutes otherwise).
+An answer is kept a day for a query and country, an hour when it came by way of Apple (table
+`searches`), and a visitor gets 240 fresh searches an hour. What Spotify's search found is also
+kept in `songs`, so the picked song's row costs no look-up.
+
+## How playlists play, and long ones
+
+Under Play, a playlist has **Shuffle**, **Repeat** and **Each song plays** (its set part, 15, 30,
+45 or 60 seconds from its start, or to its end). They're kept in the browser (`spotiky-play` in
+localStorage) and change how the list plays there, not the list. `pl.order` is the playing order
+(places in `pl.entries`), `pl.pos` the place in that order, `pl.index` the place in the list.
+
+A playlist's link brings 100 songs at most (that's all Spotify's embed page lists). For more,
+someone copies the songs in the Spotify desktop app (Ctrl+A, Ctrl+C) and pastes: a paste of 50
+links or more is read for its song links alone (`manyLinks`), so a file exported from Spotify
+works too. A playlist holds 5,000 songs (`MAX_SONGS` in the page and the Worker).
+
+From 150 rows on, a list is a long list (`longList()`, `body.long-list`):
+
+- Rows go in a slice at a time (`addRowsSlowly`) and scroll in a box of their own, so Play stays
+  in reach. Off-screen rows cost nothing to draw (`content-visibility`).
+- A song is looked up when its row comes into view or it's about to play (`rowWatch`, `loadRow`).
+- Best parts are found as songs come up: the one playing and the next three (`bestPartFor`), by
+  the **Best parts** switch beside Shuffle, on by default. When the answer isn't there in time,
+  the usual guess stands in (`guessPart`, the same sum as the Worker's).
+- The list is too long for the address bar (`PATH_MAX`), which stays `/playlist`: it's kept as a
+  draft in the browser, and gets a short link when it's saved (Share as a code).
+- Saved, a long list's clips aren't kept one row a song: the people's picks go in `clip_votes`
+  (280 at most) and the times the page filled in are remembered together in `list_auto`, so they
+  never turn into picks when the list is saved again from another browser.
+
+## Fewer requests: songs in one answer
+
+Whatever a song look-up finds (`GET /?id=…`: name, artist, cover, length) is kept in the table
+`songs`, and `GET /songs?ids=…&hooks=1` answers for up to 60 songs at once from it, with the best
+parts already known. The page asks for a list's songs together (`songFacts`, 50 a request) and
+only asks one at a time for what's missing. A list of 50 songs that someone opened before costs
+one request instead of a hundred, which matters because the Workers free plan stops at 100,000
+requests a day for everything (then the site shows Error 1027 until midnight UTC). Workers Paid
+($5 a month) has no daily stop.
+
+## What gets used
+
+The page tells the Worker what happened (`POST /seen`, by `navigator.sendBeacon`): a page opened
+(with the kind of page and the site the visitor came from, never the address), songs that started
+playing, and things done (save, copy, shuffle, a long list, a pick, the Spotify login wall). The
+Worker adds them to the day's counts: `stat_days` (by kind of page, country and referring site)
+and `play_days` (listeners by song, kind of page and country: a listener counts once a day for a
+song, told by a scrambled mark in `play_marks` that's dropped after two days). No cookies, no
+visitor IDs; a browser with Do Not Track or Global Privacy Control sends nothing.
+
+`GET /stats?days=14` gives the counts back as JSON: by day, by kind of page, by country, by
+referring site, the songs with the most listeners, and totals. It's open unless the secret
+`STATS_KEY` is set, and then needs `?key=…`.
+
+    curl -s https://spotiky-preview.spotikyhq.workers.dev/stats?days=7
+
+## Languages
+
+The page's main wording comes in ten more languages: Spanish, Portuguese, French, German,
+Italian, Turkish, Indonesian, Hindi, Japanese and Korean. The table `WORDS` at the top of the
+page's script has a row for each piece of wording: the English, then the same in the order of
+`LANG_CODES`. `tr('English')` gives it in the visitor's language, or the English where there's
+no row, so a new piece of wording works before it's translated. `{0}` and `{1}` stand for what's
+put in (`tr('Song {0} of {1}', 3, 12)`), and `[ ]` mark a link's words in a sentence that has
+links (the element gets `data-say`). `sayPage()` words what's already on the page, and
+`setStatus()` words the status line.
+
+The language is the browser's, or the one picked at the foot of the page, which is kept in the
+browser (`spotiky-lang` in localStorage). Covered: the home page, a playlist and its controls,
+what rows and the status line say, search, and the charts page's headings. Still English:
+sharing as a code, accounts, the listening-history import, how each chart is made, and what the
+Worker answers. To add a language, add its code to `LANG_CODES`, its name to `LANG_NAMES`, and a
+last column to every row; `e2e_party.mjs` checks that every row has every language, with the
+same blanks and links as the English.
+
 ## Charts
 
-`spotiky.com/charts` has five parts, and every song in every chart starts at its best part:
+`spotiky.com/charts` has six parts, and every song in every chart starts at its best part:
 
 - **Worldwide** and **By country**: Spotify's own chart playlists, listed in `charts/spotify.json`.
   Top 50 is updated daily and Top Songs weekly, for the world and 68 countries; each opens as
@@ -76,6 +179,7 @@ of JSON files) on the device itself. Nothing is uploaded.
   and `"itunes": false` where Apple has no iTunes Store (Iceland, Morocco, South Korea, Uruguay).
 - **By genre**: Apple's iTunes Store chart for 50 genres, in the country picked above.
 - **Any scene**: Last.fm tags, for what Apple doesn't chart (nightcore, VTuber, phonk…).
+- **Trending on Spotiky**: what listeners here played most, shown once anything has been counted.
 - **From Spotiky**: charts researched by hand, below.
 
 ### Genre and scene charts
@@ -131,6 +235,17 @@ A live check against the real services (not part of the test run):
 ListenBrainz's own tag data (`/1/lb-radio/tags`; percent 0 is the most popular, despite its docs)
 was tried as a free source for genres too: its lists are short, lean on 2000s listening, and are
 wrong for internet scenes, so it isn't used.
+
+### Trending on Spotiky
+
+`spotiky.com/charts/trending` ranks songs by listeners on Spotiky (`GET /trending`, from
+`play_days`): this week, or with `/month` this month, and `/2026-w50` or `/2026-11` for a week or
+month by name (a week runs Monday to Sunday, UTC). Before those can come where:
+`/charts/trending/genre/k-pop` (plays on the K-Pop charts in any country), `/tag/nightcore`,
+`/chart/<name>`, or `/country/ca` (listeners in Canada). Each song shows its listeners and how it
+moved since the period before; the page links the earlier weeks and months that have anything.
+Plays on the trending pages are counted as `trending` and left out of every ranking, or the top
+would keep itself on top. Genre and scene charts link to their trending page.
 
 ### Spotiky's own charts
 

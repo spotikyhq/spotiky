@@ -333,7 +333,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     {
       const pb = await open('/'); await pb.waitForFunction(() => document.getElementById('status').textContent.includes('ready'));
       await setSong(pb, '#rows input.song', 'kzf星心'); await wait(200);   // no digit: not a playlist ID
-      check(/Not a Spotify song link/.test(await pb.textContent('#rows .row:first-child .info')) && !/playlist/.test(pb.url()), `an ID without a digit isn't a playlist: "${await pb.textContent('#rows .row:first-child .info')}"`);
+      check(/Searching…|No song found|Search isn’t answering/.test(await pb.textContent('#rows .row:first-child .info')) && !/playlist/.test(pb.url()), `an ID without a digit isn't a playlist (it's looked up as a song's name): "${await pb.textContent('#rows .row:first-child .info')}"`);
       await pb.close();
     }
     const p3 = await open('/playlist/k7f星心'); await wait(700);
