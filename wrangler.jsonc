@@ -9,6 +9,8 @@
   "compatibility_date": "2026-06-01",
   // Keeps the address spotiky-preview.spotikyhq.workers.dev
   "workers_dev": true,
+  // Variables set in the Cloudflare dashboard (SPOTIFY_SEARCH_ID and the like) stay through a deploy
+  "keep_vars": true,
   // Also runs in front of GitHub Pages on spotiky.com, so song, code and playlist links show
   // a preview card in Discord and other apps. Everything else there passes straight through.
   "routes": [

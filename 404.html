@@ -1370,7 +1370,8 @@
       hideFinds(row);
       if (!missText) { info.classList.remove('bad', 'hint'); info.textContent = tr('Searching…'); }
       row.findTimer = setTimeout(async () => {
-        const { ok, status, data } = await getWorker('/search?q=' + encodeURIComponent(q));
+        let { ok, status, data } = await getWorker('/search?q=' + encodeURIComponent(q));
+        if (!ok && data.ask === 'apple') ({ ok, status, data } = await searchByBrowser(q, data));
         if (row.find !== f || !row.isConnected) return;   // typed on since
         if (!ok || !Array.isArray(data.songs)) {
           if (!missText) {
@@ -1382,6 +1383,32 @@
         findCache.set(key, data.songs);
         showFinds(row, f, data.songs);
       }, SEARCH_WAIT);
+    }
+    // When neither Spotify's search nor Apple's answers the Worker (ask: 'apple'), this browser asks
+    // Apple, which lets any page, and the Worker puts the songs in order and matches them to
+    // Spotify's (POST /search). A country whose store has nothing is asked again in the US store.
+    async function searchByBrowser(q, asked) {
+      const fail = { ok: false, status: 503, data: { error: asked.error } };
+      const country = /^[a-z]{2}$/.test(asked.country || '') ? asked.country : 'us';
+      const ask = async store => {
+        const res = await fetch('https://itunes.apple.com/search?' + new URLSearchParams({ term: q, media: 'music', entity: 'song', limit: '20', country: store }));
+        if (!res.ok) return res.status === 400 ? [] : null;
+        const found = ((await res.json()) || {}).results;
+        return Array.isArray(found) ? found : null;
+      };
+      try {
+        let found = await ask(country);
+        if (found && !found.length && country !== 'us') found = await ask('us');
+        if (!found) return fail;
+        const songs = found.filter(r => r && r.trackName && r.artistName && (r.kind === 'song' || r.wrapperType === 'track')).map(r => ({
+          title: String(r.trackName).slice(0, 200),
+          artist: String(r.artistName).slice(0, 200),
+          duration: Number.isFinite(r.trackTimeMillis) ? Math.round(r.trackTimeMillis / 1000) : null,
+        }));
+        return songs.length ? await postWorker('/search', { q, country, songs }) : { ok: true, status: 200, data: { songs: [] } };
+      } catch (err) {
+        return fail;
+      }
     }
     // A code or short link that nothing answers to may be a song's name
     function orSearch(row, missText) {
@@ -3078,6 +3105,26 @@
       showSource({ ...more, count });
     }
 
+    // Apple turns away some of Cloudflare's addresses. When the Worker can't read Apple's chart it
+    // says so (ask: 'apple', with the feed's address): this browser reads the feed, which Apple lets
+    // any page do, and the Worker matches the songs to Spotify's (POST /genre).
+    async function genreByBrowser(slug, country, asked) {
+      const fail = { ok: false, status: 503, data: { error: asked.error } };
+      if (!/^https:\/\/itunes\.apple\.com\/[a-z]{2}\/rss\/topsongs\/limit=100\/genre=\d+\/json$/.test(asked.feed || '')) return fail;
+      try {
+        const res = await fetch(asked.feed);
+        if (res.status === 400 || res.status === 404) return { ok: false, status: 404, data: { error: 'Apple has no iTunes Store in that country' } };
+        if (!res.ok) return fail;
+        const raw = (((await res.json()) || {}).feed || {}).entry;
+        const label = (entry, key) => String((entry && entry[key] && entry[key].label) || '').trim().slice(0, 200);
+        const songs = (Array.isArray(raw) ? raw : raw ? [raw] : []).slice(0, 100)   // one song comes as an object, not a list
+          .map(entry => ({ title: label(entry, 'im:name'), artist: label(entry, 'im:artist') })).filter(song => song.title && song.artist);
+        return await postWorker('/genre', { genre: slug, country, songs });
+      } catch (err) {
+        return fail;
+      }
+    }
+
     // spotiky.com/charts/genre/<genre>/<country>: today's iTunes chart for a genre, built by the Worker
     async function openGenreChart(slug, code) {
       addRow('');
@@ -3090,7 +3137,8 @@
       const shown = { kind: 'genre', genre: slug, country: c.code, countryName: c.name, countries };
       showSource({ ...shown, label: slug, loading: true });
       setStatus('Making the chart…');
-      const { ok, status, data } = await getWorker(`/genre?genre=${encodeURIComponent(slug)}&country=${c.code}`);
+      let { ok, status, data } = await getWorker(`/genre?genre=${encodeURIComponent(slug)}&country=${c.code}`);
+      if (!ok && data.ask === 'apple') ({ ok, status, data } = await genreByBrowser(slug, c.code, data));
       if (status === 400 && !/country/.test(data.error || '')) {   // not one of Apple's genres: a tag, then
         history.replaceState(history.state, '', `/charts/tag/${encodeURIComponent(slug.replace(/-/g, ' '))}`);
         rowsEl.replaceChildren();

@@ -33,12 +33,19 @@ PAGES[PL] = entity({ type: 'playlist', name: 'Friday Mix', title: 'Friday Mix', 
   trackList: MIX.map(i => ({ uri: `spotify:track:${sid(i)}`, title: `Party Song ${i}`, subtitle: `Band ${i % 9}`, duration: secs(i) * 1000 })),
   coverArt: { sources: [{ url: 'https://image-cdn-fa.spotifycdn.com/image/ab67706c0000d72cmix', width: 640, height: 640 }] } });
 
-const searches = [];
+const searches = [], appleAsked = [];
+const APPLE_CHART = [40, 41, 42, 43, 44, 45];   // what Apple's K-Pop chart has, for the test
+let spotifyBusy = false;
 const fakesFetch = globalThis.fetch;
 globalThis.fetch = async (input, init = {}) => {
   const url = input instanceof Request ? input.url : String(input);
   if (url === 'https://accounts.spotify.com/api/token' && String(init.body || '').includes('client_credentials')) return Response.json({ access_token: 'search-token', expires_in: 3600 });
+  if (url.startsWith('https://itunes.apple.com/')) return new Response('Forbidden', { status: 403 });   // Apple turns the Worker away (browsers are let in, below)
+  if (url === 'https://labs.api.listenbrainz.org/spotify-id-from-metadata/json') {   // ListenBrainz knows every made-up song
+    return Response.json(JSON.parse(init.body).map(r => { const m = /^Party Song (\d+)$/.exec(r.track_name); return { ...r, spotify_track_ids: m ? [sid(Number(m[1]))] : [] }; }));
+  }
   if (url.startsWith('https://api.spotify.com/v1/search?')) {   // Spotify's search, over the made-up songs
+    if (spotifyBusy) return new Response('{}', { status: 429 });
     const q = new URL(url).searchParams.get('q').toLowerCase();
     searches.push(q);
     const hits = q === '夜曲' ? [5] : [...Array(N).keys()].filter(i => `party song ${i} band ${i % 9}`.includes(q)).slice(0, 8);
@@ -90,6 +97,20 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
         if (u.startsWith(WORKER + '/playlist/save')) saves.push(JSON.parse(req.postData() || '{}'));
         const r = await worker.fetch(new Request(u.replace(WORKER, 'https://w.dev'), { method, headers: req.headers(), body: ['GET', 'HEAD', 'OPTIONS'].includes(method) ? undefined : req.postData() }), env);
         return route.fulfill({ status: r.status, headers: Object.fromEntries(r.headers), body: Buffer.from(await r.arrayBuffer()) });
+      }
+      if (u.startsWith('https://itunes.apple.com/')) {   // Apple, as a browser reaches it: any page may read it
+        const url = new URL(u), headers = { 'access-control-allow-origin': '*' };
+        appleAsked.push(url.pathname + url.search);
+        if (/^\/[a-z]{2}\/rss\/topsongs\/limit=100\/genre=\d+\/json$/.test(url.pathname)) {
+          const entry = [...APPLE_CHART.map(i => [`Party Song ${i}`, `Band ${i % 9}`]), ['A Song Nobody Has', 'Nobody']].map(([name, artist]) => ({ 'im:name': { label: name }, 'im:artist': { label: artist } }));
+          return route.fulfill({ status: 200, headers, contentType: 'text/javascript; charset=UTF-8', body: JSON.stringify({ feed: { entry } }) });
+        }
+        if (url.pathname === '/search') {
+          const term = (url.searchParams.get('term') || '').toLowerCase();
+          const hits = [...Array(N).keys()].filter(i => `party song ${i} band ${i % 9}`.includes(term)).slice(0, 20);
+          return route.fulfill({ status: 200, headers, contentType: 'text/javascript; charset=utf-8',
+            body: JSON.stringify({ resultCount: hits.length, results: hits.map(i => ({ wrapperType: 'track', kind: 'song', trackName: `Party Song ${i}`, artistName: `Band ${i % 9}`, trackTimeMillis: secs(i) * 1000 })) }) });
+        }
       }
       return route.fulfill({ status: 404, body: '' });
     });
@@ -513,6 +534,34 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
   await page.waitForFunction(() => document.querySelectorAll('#rows .row.resolved').length === 5, null, { timeout: 8000 }).catch(() => {});
   check(await text(page, '#playBtn') === 'Playlist abspielen' && !(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)), 'German fits a phone');
   await shot(page, 'party-lang-de-phone', true);
+  await page.close();
+
+  console.log('### When Apple won’t answer the Worker');
+  calls.length = 0; appleAsked.length = 0;
+  page = await open(ctx, '/charts/genre/k-pop/us');
+  await page.waitForFunction(() => document.querySelectorAll('#rows .row.resolved').length === 6, null, { timeout: 10000 }).catch(() => {});
+  const kpop = await page.$$eval('#rows .row:not(.empty)', rs => rs.map(r => `${r.querySelector('.note-view').textContent.replace('♪ ', '')} ${r.querySelector('.chip .title').textContent}`));
+  check(kpop.join(' / ') === APPLE_CHART.map((i, k) => `#${k + 1} Party Song ${i}`).join(' / ') && /K-Pop/.test(await text(page, '#sourceHead h2')), `a genre chart still comes: ${kpop.slice(0, 3).join(' / ')}…`);
+  check(count('GET /genre') === 1 && count('POST /genre') === 1 && appleAsked.join() === '/us/rss/topsongs/limit=100/genre=51/json',
+    'the Worker couldn’t read Apple’s chart, so the browser read it and the Worker matched the songs');
+  check(/6 of its 7 songs are on Spotify/.test(await text(page, '#sourceHead')), 'and says how many of Apple’s songs it found: 6 of its 7');
+  check(!one(env, "SELECT 1 AS yes FROM genre_charts WHERE key = 'itunes:k-pop:us'"), 'what a browser read isn’t kept as the chart for everyone');
+  await shot(page, 'party-genre-by-browser');
+  await page.close();
+  spotifyBusy = true;   // and for a search, with Spotify's search not answering either
+  calls.length = 0; appleAsked.length = 0;
+  page = await open(ctx, '/');
+  await page.waitForSelector('#rows .row input.song');
+  await page.click('#rows .row input.song');
+  await page.keyboard.type('party song 77', { delay: 15 });
+  await page.waitForSelector('#rows .row .finds:not([hidden]) li', { timeout: 8000 }).catch(() => {});
+  const viaApple = await page.$$eval('#rows .finds li', ls => ls.map(l => l.querySelector('.t').textContent + (l.querySelector('.no-cover') ? '' : ' (with a cover)')));
+  check(viaApple[0] === 'Party Song 77' && count('GET /search') === 1 && count('POST /search') === 1 && appleAsked.join() === '/search?term=party+song+77&media=music&entity=song&limit=20&country=us',
+    `a search still finds songs, by way of the browser and Apple: ${viaApple.slice(0, 3).join(' / ')}`);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelectorAll('#rows .row.resolved').length === 1, null, { timeout: 8000 }).catch(() => {});
+  check(await text(page, '#rows .row:nth-child(1) .chip .title') === 'Party Song 77', 'and the song picked gets its name and cover from Spotify as usual');
+  spotifyBusy = false;
   await page.close();
 
   console.log('### On a phone');

@@ -1,7 +1,7 @@
 // Search by name: GET /search?q=… gives up to 8 songs. Spotify's search when the search app is set
 // up and answering; otherwise Apple's, matched to Spotify IDs the way the genre charts' songs are.
 // Answers are kept (a day, or an hour by way of Apple). Stand-ins for every service.
-import { newEnv, get, one, T, worker } from './fakes.mjs';
+import { newEnv, get, post, one, T, worker } from './fakes.mjs';
 const check = T.check.bind(T);
 
 const CLIENT = 'c'.repeat(32), SECRET = 's3cret';
@@ -21,7 +21,7 @@ APPLE['lights out cover band'] = APPLE['lights out'];
 const LB_KNOWS = { 'Fleetwood Mac|Dreams': tid(4), 'Fleetwood Mac|Dreams (2004 Remaster)': tid(4), 'The Weeknd|Blinding Lights': tid(1),
   'Someone|Lights Out (Remix)': tid(10), 'Cover Band|Lights Out': tid(11), 'Royal Blood|Lights Out': tid(12), 'Royal Blood|Lights Out (Live)': tid(13) };   // what ListenBrainz can match
 const calls = { token: 0, search: [], apple: [], lb: 0 };
-const svc = { searchStatus: 200, expireOnce: false, appleStatus: 200 };
+const svc = { searchStatus: 200, expireOnce: false, hiccup: 0, appleStatus: 200 };
 const before = globalThis.fetch;
 globalThis.fetch = async (input, init = {}) => {
   const url = input instanceof Request ? input.url : String(input);
@@ -34,6 +34,7 @@ globalThis.fetch = async (input, init = {}) => {
     const p = new URL(url).searchParams;
     calls.search.push({ q: p.get('q'), market: p.get('market'), limit: p.get('limit'), token: (init.headers || {}).Authorization });
     if (svc.expireOnce) { svc.expireOnce = false; return new Response('{"error":{"status":401}}', { status: 401 }); }
+    if (svc.hiccup) { const status = svc.hiccup; svc.hiccup = 0; return new Response('upstream connect error', { status }); }
     if (svc.searchStatus !== 200) return new Response('{}', { status: svc.searchStatus });
     if (p.get('market') === 'CN') return new Response('{"error":{"status":400,"message":"Invalid market code"}}', { status: 400 });
     const q = p.get('q').toLowerCase();
@@ -87,6 +88,10 @@ check(calls.token === 1, 'one sign-in to Spotify for all of it');
 svc.expireOnce = true;
 [st, d] = await find(env, 'weeknd');
 check(st === 200 && d.via === 'spotify' && d.songs.length === 2 && calls.token === 2 && calls.search.at(-1).token === 'Bearer token-2', 'a token that ran out early: signed in again and answered');
+svc.hiccup = 503;
+const askedSoFar = calls.search.length;
+[st, d] = await find(env, 'rosalía');
+check(st === 200 && d.via === 'spotify' && names(d) === 'Blinding Lights - Remix' && calls.search.length === askedSoFar + 2, 'a 503 from Spotify is tried once more, and usually passes');
 check((await find(env, null))[0] === 400 && (await find(env, 'a'))[0] === 400 && (await find(env, 'x'.repeat(81)))[0] === 400 && (await find(env, '🎉🎂'))[0] === 200, 'two letters at least, 80 at most');
 
 console.log('### By way of Apple');
@@ -123,6 +128,22 @@ check(st === 503 && /Paste the song's Spotify link instead/.test(d.error), `noth
 env3.DB.sql.prepare("UPDATE searches SET at = at - ? WHERE q = 'kr|dreams'").run(61 * 60000);
 [st, d] = await find(env3, 'dreams', { country: 'KR' });
 check(st === 200 && names(d) === 'Dreams', 'but an old answer beats none');
+svc.appleStatus = 200;
+
+console.log('### When Apple doesn’t answer the Worker');
+svc.appleStatus = 403;
+const env5 = await newEnv();
+[st, d] = await find(env5, 'lights out', { country: 'CA' });
+check(st === 503 && d.ask === 'apple' && d.country === 'ca' && /Paste the song's Spotify link instead/.test(d.error), 'no answer, and word that the visitor’s browser can ask Apple, in their country’s store');
+const read = APPLE['lights out'].map(([title, artist, ms]) => ({ title, artist, duration: Math.round(ms / 1000) }));   // what the browser read at Apple
+[st, d] = await post('/search', { q: 'lights out', country: 'ca', songs: read }, env5, { ip: '7.7.7.7' });
+check(st === 200 && d.via === 'apple' && by(d) === 'Royal Blood: Lights Out / Cover Band: Lights Out / Royal Blood: Lights Out (Live) / Someone: Lights Out (Remix)' && d.songs[0].id === tid(12) && d.songs[0].duration === 237,
+  `what the browser read, sent back: put in order and matched here: ${by(d)}`);
+check(!one(env5, 'SELECT 1 AS yes FROM searches'), 'and not kept as the answer for others');
+check((await post('/search', { q: 'x', songs: read }, env5))[0] === 400 && (await post('/search', { songs: read }, env5))[0] === 400, 'it needs what was searched for');
+[st, d] = await post('/search', { q: 'lights out', songs: 'junk' }, env5);
+const [st3, d3] = await post('/search', { q: 'lights out', country: 'nowhere', songs: [null, { title: 'Lights Out' }, ...Array.from({ length: 25 }, () => ({ title: 'Never matched', artist: 'Nobody' })), ...read] }, env5);
+check(st === 200 && d.songs.length === 0 && st3 === 200 && d3.songs.length === 0, 'junk is passed over, and twenty songs at most are looked at');
 svc.appleStatus = 200;
 
 console.log('### Limits');

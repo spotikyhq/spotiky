@@ -90,6 +90,12 @@ is in the search first, then the artist the search names, then the artist with t
 songs found, then plain titles. A country
 whose store has nothing (South Korea's has no songs) is asked again in the US store.
 `node live_search.mjs "blinding lights" jp:夜に駆ける` (in `dev/tests/worker`) tries it on the real services.
+
+Apple turns away some of Cloudflare's addresses, so the Worker often gets no answer from Apple
+where a browser does. When neither Spotify's search nor Apple's answers the Worker, `GET /search`
+replies 503 with `ask: "apple"` and the visitor's country: the page asks Apple's search itself
+(`searchByBrowser`; Apple lets any page read it) and posts what it read to `POST /search`, where
+the songs are put in order and matched. What a browser sends isn't kept as the answer for others.
 After Spotify says no, it's left alone for a while (30 seconds when busy, 5 minutes otherwise).
 An answer is kept a day for a query and country, an hour when it came by way of Apple (table
 `searches`), and a visitor gets 240 fresh searches an hour. What Spotify's search found is also
@@ -236,6 +242,13 @@ ListenBrainz's own tag data (`/1/lb-radio/tags`; percent 0 is the most popular, 
 was tried as a free source for genres too: its lists are short, lean on 2000s listening, and are
 wrong for internet scenes, so it isn't used.
 
+When Apple doesn't answer the Worker (it turns away some of Cloudflare's addresses, and did for
+every genre chart on the live site in December 2026), `GET /genre` replies 503 with `ask: "apple"`
+and the feed's address. The page then reads the feed itself (`genreByBrowser`; Apple lets any
+page read it) and posts the songs to `POST /genre`, which matches them and answers with the same
+chart. What a browser sends isn't kept as the chart for others, so each visitor's browser reads
+Apple, and the Worker only matches (saved matches make that one or two database reads).
+
 ### Trending on Spotiky
 
 `spotiky.com/charts/trending` ranks songs by listeners on Spotiky (`GET /trending`, from
@@ -285,6 +298,8 @@ Setup script (a stand-in Wrangler and Chrome):
   already done). Or connect Workers Builds once with `node setup.mjs --connect --chrome-profile spotiky`,
   and every push that changes `preview-worker.js` or `wrangler.jsonc` deploys it.
 - Secrets (`PEPPER`, `RESEND_API_KEY`) live only in Cloudflare. Never commit them.
+- `keep_vars` in `wrangler.jsonc` keeps the variables set in the Cloudflare dashboard through a
+  deploy. Without it a deploy removes the ones saved as Text.
 - Scene charts need `LASTFM_KEY` (Last.fm Pro), and genre charts find brand-new songs with
   `SPOTIFY_SEARCH_ID` and `SPOTIFY_SEARCH_SECRET` (see Charts above). The other charts need no setup.
 - Best parts need no setup. If LRCLIB ever asks Spotiky to slow down, register a server app on

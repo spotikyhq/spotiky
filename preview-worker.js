@@ -23,6 +23,9 @@
 //   GET  /search?q=blinding lights  up to 8 songs by name: { songs: [{ id, title, artist, image, thumb, duration }], via }
 //                              (Spotify's search when the search app below is set up and answering; otherwise Apple's,
 //                              each song matched to its Spotify ID)
+//   POST /search { q, country, songs }  and  POST /genre { genre, country, songs }: the same answers from
+//                              what the visitor's own browser read at Apple, for when Apple doesn't answer
+//                              the Worker (a 503 from the GET with ask: "apple" says so)
 //   GET  /trending?in=all|genre:k-pop|tag:…|country:ca&span=week|month&at=2026-W50
 //                             the songs listeners here played most: { in, span, at, from, to, items: [{ rank, id,
 //                             title, artist, listeners, was }], compared, periods, earlier, later, kinds, countries }
@@ -727,6 +730,7 @@ const ROUTES = {
   "GET /hook": getHook,
   "GET /spotify/list": spotifyList,
   "GET /genre": genreChart,
+  "POST /genre": genreFromBrowser,
   "GET /tag": tagChart,
   "GET /genre/status": genreStatus,
   "GET /songs": songsBatch,
@@ -734,6 +738,7 @@ const ROUTES = {
   "POST /pick": pick,
   "GET /trending": trending,
   "GET /search": search,
+  "POST /search": searchFromBrowser,
   "GET /stats": stats,
   "GET /playlist": getPlaylist,
   "POST /playlist/suggest": suggestPlaylist,
@@ -3156,8 +3161,37 @@ async function genreChart({ url, request, env }) {
   return keptOrBuilt(env, request, `itunes:${genre[0]}:${country}`, row => {
     const age = Date.now() - row.built, extra = JSON.parse(row.extra || "{}");
     return age < (extra.pending ? ITUNES_RETRY : ITUNES_KEEP);
-  }, () => buildItunes(genre, country, env));
+  }, () => buildItunes(genre, country, env), { ask: "apple", feed: itunesFeed(genre[2], country) });
 }
+
+// POST /genre { genre, country, songs: [{ title, artist }] }: the same chart from the songs the
+// visitor's own browser read in Apple's feed. Apple turns away some of Cloudflare's addresses, so
+// when it doesn't answer the Worker, GET /genre says ask: "apple" with the feed's address, the page
+// reads the feed itself (Apple lets any page), and only the matching is done here. Nothing is kept
+// as the chart for others: what a browser sends can't be trusted to be Apple's.
+async function genreFromBrowser({ body, request, env }) {
+  if (!env.DB) return notSetUp();
+  const genre = itunesGenre(String((body && body.genre) || "").toLowerCase());
+  const country = String((body && body.country) || "").toLowerCase();
+  if (!genre) return json({ error: "Spotiky has no chart for that genre" }, 400);
+  if (!COUNTRY_RE.test(country)) return json({ error: "That isn't a country code" }, 400);
+  const songs = sentSongs(body.songs, 100).map((song, i) => ({ rank: i + 1, title: song.title, artist: song.artist }));
+  if (!songs.length) return json({ error: `Apple has no ${genre[1]} chart in this country today`, none: true }, 404);
+  if (!(await allow(env.DB, "genre:" + (await ipKey(request, env)), GENRE_BUILDS_PER_HOUR, HOUR))) {
+    return json({ error: "Too many charts made from here. Try again in a while." }, 429);
+  }
+  const { ids, pending } = await matchSongs(songs, env, country);
+  const built = chartFrom(genre[1], songs, ids, { pending });
+  return json({ from: "itunes", by: "browser", genre: genre[0], country, name: built.name, items: built.items, built: Date.now(),
+    missing: built.extra.missing, total: built.extra.total });
+}
+
+// Songs as a browser sent them: titles and artists, cut to size
+const sentSongs = (list, most) => (Array.isArray(list) ? list : []).slice(0, most).map(song => ({
+  title: String((song && song.title) || "").trim().slice(0, 200),
+  artist: String((song && song.artist) || "").trim().slice(0, 200),
+  duration: song && Number.isFinite(song.duration) && song.duration > 0 && song.duration < 86400 ? Math.round(song.duration) : null,
+})).filter(song => song.title && song.artist);
 
 // GET /tag?tag=nightcore: the songs Last.fm listeners tag with it most, as Spotify songs
 async function tagChart({ url, request, env }) {
@@ -3174,7 +3208,7 @@ async function tagChart({ url, request, env }) {
 
 // A chart from the database while fresh; else built now, unless this visitor has built too many
 // lately or the source is down, when the old one (if any) is better than nothing
-async function keptOrBuilt(env, request, key, fresh, build) {
+async function keptOrBuilt(env, request, key, fresh, build, orElse = null) {
   const db = env.DB;
   const kept = await db.prepare("SELECT * FROM genre_charts WHERE key = ?").bind(key).first();
   if (kept && fresh(kept)) return json(chartReply(kept), 200, GENRE_CACHE);
@@ -3186,7 +3220,7 @@ async function keptOrBuilt(env, request, key, fresh, build) {
     built = await build();
   } catch (err) {
     console.log(`Couldn't build the chart ${key}: ${err}`);
-    return kept ? json(chartReply(kept), 200, GENRE_CACHE) : json({ error: "Couldn't make this chart right now. Try again in a minute." }, 503);
+    return kept ? json(chartReply(kept), 200, GENRE_CACHE) : json({ error: "Couldn't make this chart right now. Try again in a minute.", ...(orElse || {}) }, 503);
   }
   if (built.none) return json({ error: built.none, none: true }, 404);
   const row = { key, name: built.name, items: JSON.stringify(built.items), built: Date.now(), extra: JSON.stringify(built.extra || {}) };
@@ -3203,8 +3237,9 @@ function chartReply(row) {
   return kind === "itunes" ? { from: "itunes", genre: a, country: b, ...base } : { from: "lastfm", tag: row.key.slice(4), ...base };
 }
 
+const itunesFeed = (id, country) => `https://itunes.apple.com/${country}/rss/topsongs/limit=100/genre=${id}/json`;
 async function buildItunes([slug, name, id], country, env) {
-  const res = await fetch(`https://itunes.apple.com/${country}/rss/topsongs/limit=100/genre=${id}/json`, { headers: { "User-Agent": LRCLIB_AGENT } });
+  const res = await fetch(itunesFeed(id, country), { headers: { "User-Agent": LRCLIB_AGENT } });
   if (res.status === 400 || res.status === 404) return { none: "Apple has no iTunes Store in that country" };
   if (!res.ok) throw new Error(`iTunes said ${res.status}`);
   const feed = ((await res.json().catch(() => null)) || {}).feed;
@@ -3392,8 +3427,13 @@ async function spotifySearch(token, song, country, spend) {
   const lang = country && SEARCH_LANGS[country];
   for (const [q, need] of queries) {
     if (!spend()) return null;
-    const res = await fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: "track", limit: "5", ...(country ? { market: country.toUpperCase() } : {}) })}`,
+    const ask = () => fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: "track", limit: "5", ...(country ? { market: country.toUpperCase() } : {}) })}`,
       { headers: { "Authorization": `Bearer ${token}`, ...(lang ? { "Accept-Language": lang } : {}) } });
+    let res = await ask();
+    if (res.status >= 500 && spend()) {   // Spotify's 502s and 503s usually pass: once more, then give up
+      await new Promise(done => setTimeout(done, 300));
+      res = await ask();
+    }
     if (res.status === 429) throw new SearchStop("busy");
     if (res.status === 401) { searchToken = null; throw new SearchStop("token expired"); }
     if (res.status === 403) throw new SearchStop("refused 403");
@@ -3547,7 +3587,8 @@ async function search({ url, request, env, ctx }) {
   if (!songs) { songs = await appleFind(env, q, country); via = "apple"; }
   if (!songs) {
     if (old) return answer(old, kept.via);   // an old answer beats none
-    return json({ error: "Search isn't answering right now. Paste the song's Spotify link instead." }, 503);
+    // Apple didn't answer here either: the visitor's browser can ask it (POST /search)
+    return json({ error: "Search isn't answering right now. Paste the song's Spotify link instead.", ask: "apple", country }, 503);
   }
   const writes = [db.prepare(`INSERT INTO searches (q, items, via, at) VALUES (?, ?, ?, ?)
     ON CONFLICT (q) DO UPDATE SET items = excluded.items, via = excluded.via, at = excluded.at`).bind(key, JSON.stringify(songs), via, Date.now())];
@@ -3558,14 +3599,37 @@ async function search({ url, request, env, ctx }) {
   return answer(songs, via);
 }
 
-// Spotify's search, as the songs it found. A token that ran out early is asked for again, and a
-// country Spotify isn't in is searched without a market.
+// POST /search { q, country, songs: [{ title, artist, duration }] }: Apple's answer as the visitor's
+// own browser read it, for when Apple doesn't answer the Worker (GET /search then says ask: "apple").
+// The songs are put in order and matched to their Spotify IDs here. Nothing is kept as the answer
+// for others: what a browser sends can't be trusted to be Apple's.
+async function searchFromBrowser({ body, request, env }) {
+  if (!env.DB) return notSetUp();
+  const q = String((body && body.q) || "").normalize("NFKC").replace(/\s+/g, " ").trim();
+  if ([...q].length < 2 || [...q].length > 80) return json({ error: "That isn't something to search for" }, 400);
+  const cc = String((body && body.country) || "").toLowerCase();
+  const country = COUNTRY_RE.test(cc) ? cc : "us";
+  const found = appleOrder(sentSongs(body.songs, 20), q);
+  if (!found.length) return json({ songs: [], via: "apple" });
+  if (!(await allow(env.DB, "found:" + (await ipKey(request, env)), SEARCH_PER_HOUR, HOUR))) {
+    return json({ error: "Too many searches from here. Paste the song's Spotify link instead, or try again in a while." }, 429);
+  }
+  return json({ songs: await matchFound(found, env, country), via: "apple" });
+}
+
+// Spotify's search, as the songs it found. A token that ran out early is asked for again, a
+// country Spotify isn't in is searched without a market, and a 502 or 503 is tried once more.
 async function spotifyFind(env, q, country) {
   let market = country.toUpperCase();
   for (let attempt = 0; attempt < 3; attempt++) {
     const token = await spotifyAccess(env);
-    const res = await fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: "track", limit: String(SEARCH_SONGS), ...(market ? { market } : {}) })}`,
+    const ask = () => fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: "track", limit: String(SEARCH_SONGS), ...(market ? { market } : {}) })}`,
       { headers: { "Authorization": `Bearer ${token}` } });
+    let res = await ask();
+    if (res.status >= 500) {
+      await new Promise(done => setTimeout(done, 300));
+      res = await ask();
+    }
     if (res.status === 401) { searchToken = null; continue; }
     if (res.status === 400 && market) { market = ""; continue; }
     if (res.status === 429) throw new SearchStop("busy");
@@ -3609,20 +3673,23 @@ async function appleFind(env, q, country) {
       artist: String(r.artistName).slice(0, 200),
       duration: Number.isFinite(r.trackTimeMillis) ? Math.round(r.trackTimeMillis / 1000) : null,
     })), q);
-    if (!found.length) return [];
-    const { ids } = await matchSongs(found, env, country);
-    const had = new Set(), songs = [];
-    found.forEach((song, i) => {
-      const id = ids[i];
-      if (!id || had.has(id) || songs.length >= SEARCH_SONGS) return;
-      had.add(id);
-      songs.push({ id, title: song.title, artist: song.artist, image: null, thumb: null, duration: song.duration });
-    });
-    return songs;
+    return found.length ? await matchFound(found, env, country) : [];
   } catch (err) {
     console.log(`Apple search failed: ${err}`);
     return null;
   }
+}
+// Apple's songs with their Spotify IDs: those that have one, each once, the first 8
+async function matchFound(found, env, country) {
+  const { ids } = await matchSongs(found, env, country);
+  const had = new Set(), songs = [];
+  found.forEach((song, i) => {
+    const id = ids[i];
+    if (!id || had.has(id) || songs.length >= SEARCH_SONGS) return;
+    had.add(id);
+    songs.push({ id, title: song.title, artist: song.artist, image: null, thumb: null, duration: song.duration });
+  });
+  return songs;
 }
 
 // Apple's own order often has remixes and covers ahead of the song itself. First come songs whose
