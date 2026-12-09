@@ -16,7 +16,21 @@
 //                             songs: { from, genre, country, name, items: [{ rank, id, title, artist }],
 //                             missing: [{ rank, title, artist }] (not found on Spotify), total, built }
 //   GET  /tag?tag=nightcore   the songs Last.fm listeners tag with a genre or scene most, the same shape
-//   GET  /genre/status        { genres: [{ slug, name }], tags (LASTFM_KEY set), search: off | ok | … }
+//   GET  /genre/status        { genres: [{ slug, name }], tags (LASTFM_KEY set), search: off | ok | …, trending (anything to rank) }
+//   GET  /songs?ids=A,B&hooks=1  what's already known about up to 60 songs, in one answer:
+//                             { songs: { ID: { name, artist, image, duration } }, hooks: { ID: { start, end, from, … } }, missing: [ID] }
+//   POST /pick                { track, start, end }: a listener's pick of a song's best part → { ok, people, best }
+//   GET  /search?q=blinding lights  up to 8 songs by name: { songs: [{ id, title, artist, image, thumb, duration }], via }
+//                              (Spotify's search when the search app below is set up and answering; otherwise Apple's,
+//                              each song matched to its Spotify ID)
+//   POST /search { q, country, songs }  and  POST /genre { genre, country, songs }: the same answers from
+//                              what the visitor's own browser read at Apple, for when Apple doesn't answer
+//                              the Worker (a 503 from the GET with ask: "apple" says so)
+//   GET  /trending?in=all|genre:k-pop|tag:…|country:ca&span=week|month&at=2026-W50
+//                             the songs listeners here played most: { in, span, at, from, to, items: [{ rank, id,
+//                             title, artist, listeners, was }], compared, periods, earlier, later, kinds, countries }
+//   POST /seen                counts what gets used (a page opened, songs played, a playlist saved), never who
+//   GET  /stats?days=14       those counts, by day, kind of page, country and where visitors came from
 // Playlists
 //   GET  /playlist?id=5mh     a saved playlist: { id, items, labels, mine }
 //   POST /playlist/suggest    { items } -> an ID and a set of four labels for the playlist
@@ -47,11 +61,13 @@
 //   AI              binding to Workers AI, which suggests codes from what a song is about
 //   RESEND_API_KEY  secret: sends the sign-in codes (resend.com)
 //   PEPPER          secret: long random text mixed into every stored hash. Never change it.
+//   STATS_KEY       secret, optional: when set, GET /stats needs ?key=… (without it the counts are open)
 //   LASTFM_KEY      secret: a Last.fm API key, for charts of any genre or scene (/charts/tag/…). Off
 //                   when unset. Since December 2026 Last.fm gives API keys only to Last.fm Pro subscribers.
 //   SPOTIFY_SEARCH_ID, SPOTIFY_SEARCH_SECRET  optional: a Spotify app's Client ID (a variable) and Client
-//                   secret (a secret), so genre charts can find brand-new songs with Spotify's search
-//                   (ListenBrainz knows most others). Its own pair, so it doesn't switch on account linking.
+//                   secret (a secret): search by name (GET /search) then asks Spotify itself, and genre
+//                   charts find brand-new songs (ListenBrainz knows most others). Without them, search
+//                   goes by way of Apple and ListenBrainz. Its own pair, so it doesn't switch on account linking.
 //   LRCLIB_APP_ID, LRCLIB_KEY  optional: a registered LRCLIB server app (lrclib.net) gets more
 //                   lyrics look-ups a minute than an anonymous one. Best parts work without them.
 //   SPOTIFY_LINK_ID the Spotify app's Client ID, for linking Spotify accounts (not a secret; leave it
@@ -143,8 +159,16 @@ const ROUTES = {
   "GET /hook": getHook,
   "GET /spotify/list": spotifyList,
   "GET /genre": genreChart,
+  "POST /genre": genreFromBrowser,
   "GET /tag": tagChart,
   "GET /genre/status": genreStatus,
+  "GET /songs": songsBatch,
+  "POST /seen": seen,
+  "POST /pick": pick,
+  "GET /trending": trending,
+  "GET /search": search,
+  "POST /search": searchFromBrowser,
+  "GET /stats": stats,
   "GET /playlist": getPlaylist,
   "POST /playlist/suggest": suggestPlaylist,
   "POST /playlist/save": savePlaylist,
@@ -178,9 +202,9 @@ export default {
     if (SITE_HOSTS.has(url.hostname)) return site(request, env, ctx, url);
     if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
     const handler = ROUTES[`${request.method} ${url.pathname}`];
-    if (!handler) return preview(url);
+    if (!handler) return preview(url, env, ctx);
     const body = request.method === "POST" ? await request.json().catch(() => null) : null;
-    const req = { url, body, request, env };
+    const req = { url, body, request, env, ctx };
     try {
       return await handler(req);
     } catch (err) {
@@ -261,6 +285,21 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS genre_charts (key TEXT PRIMARY KEY, name TEXT NOT NULL, items TEXT NOT NULL, built INTEGER NOT NULL, extra TEXT)`,
   // Songs found on Spotify by artist and title (key: folded lead artist|title), and misses (id NULL)
   `CREATE TABLE IF NOT EXISTS song_matches (key TEXT PRIMARY KEY, id TEXT, via TEXT NOT NULL, checked INTEGER NOT NULL)`,
+  // What a look-up found out about a song, so the next visitor gets many songs in one answer (GET /songs)
+  `CREATE TABLE IF NOT EXISTS songs (id TEXT PRIMARY KEY, title TEXT NOT NULL, artist TEXT, image TEXT, duration INTEGER, checked INTEGER NOT NULL)`,
+  // A long playlist's clips that the page filled in ("ID$start-end,…"): one row, not one per song
+  `CREATE TABLE IF NOT EXISTS list_auto (list TEXT PRIMARY KEY, clips TEXT NOT NULL)`,
+  // Counts of what gets used, a day at a time: pages opened and things done, and songs played
+  `CREATE TABLE IF NOT EXISTS stat_days (day TEXT NOT NULL, what TEXT NOT NULL, key TEXT NOT NULL, country TEXT NOT NULL, ref TEXT NOT NULL,
+     n INTEGER NOT NULL, PRIMARY KEY (day, what, key, country, ref))`,
+  `CREATE TABLE IF NOT EXISTS play_days (day TEXT NOT NULL, track TEXT NOT NULL, ctx TEXT NOT NULL, country TEXT NOT NULL, n INTEGER NOT NULL,
+     PRIMARY KEY (day, track, ctx, country))`,
+  `CREATE INDEX IF NOT EXISTS play_days_by_ctx ON play_days (ctx, day)`,
+  `CREATE INDEX IF NOT EXISTS play_days_by_country ON play_days (country, day)`,
+  // A listener counts once a day for a song: a scrambled mark of (visitor, song, day), dropped after two days
+  `CREATE TABLE IF NOT EXISTS play_marks (mark TEXT PRIMARY KEY, day TEXT NOT NULL)`,
+  // What a search by name found, kept a day for a query and country (GET /search)
+  `CREATE TABLE IF NOT EXISTS searches (q TEXT PRIMARY KEY, items TEXT NOT NULL, via TEXT, at INTEGER NOT NULL)`,
 ];
 
 // Columns added to tables after they were first made. Each runs once; one already there is skipped.
@@ -763,12 +802,14 @@ const shapeOf = code => [...code].map(c => ZH_SHAPES[c] || c).join("");
 
 // ---- Playlists ------------------------------------------------------------------------------
 
+const MAX_SONGS = 5000, MAX_ITEMS_LENGTH = 200000;   // a playlist's songs, and their text ("ID$83-105," is about 30 characters)
+
 // A playlist's songs written one standard way, or null: "ID1$83,夜光4-8,🌃💡83-105"
 function cleanItems(value) {
   if (typeof value !== "string") return null;
   const items = canon(value).trim();   // the same songs with other skin tones are the same playlist
   const tokens = items.split(",");
-  if (!items || items.length > 4000 || tokens.length > 100 || !tokens.every(t => ITEM_RE.test(t))) return null;
+  if (!items || items.length > MAX_ITEMS_LENGTH || tokens.length > MAX_SONGS || !tokens.every(t => ITEM_RE.test(t))) return null;
   return items;
 }
 
@@ -2129,8 +2170,11 @@ const hookReply = (id, h) => ({ id, start: h.start, end: h.end, from: h.source, 
 async function peopleHook(db, id) {
   const { results } = await db.prepare(`SELECT v.start AS start, v."end" AS "end", v.who AS who FROM clip_votes v
     LEFT JOIN shelf s ON s.id = v.list WHERE v.track = ? AND v.auto = 0 AND s.deleted IS NULL LIMIT 500`).bind(id).all();
-  if (!results.length) return null;
-  results.sort((a, b) => a.start - b.start);
+  return pickOf(results);
+}
+function pickOf(votes) {
+  if (!votes || !votes.length) return null;
+  const results = votes.slice().sort((a, b) => a.start - b.start);
   let best = null;
   for (const first of results) {
     const group = results.filter(v => v.start >= first.start && v.start <= first.start + HOOK_NEAR);
@@ -2382,6 +2426,8 @@ function findHook(lrc, duration, title) {
 const CLIP_TOKEN_RE = /^([a-zA-Z0-9]{22})\$(\d+)(?:-(\d+))?$/;
 const CODE_CLIP_RE = /^([\p{Script=Han}\p{Script=Egyptian_Hieroglyphs}\p{Emoji_Presentation}]{1,6})(\d+)(?:-(\d+))?$/u;
 
+const VOTE_ROWS = 14;      // clips per INSERT: 7 values each, and D1 takes 100 values a statement
+const VOTES_KEPT = 280;    // a playlist's clips kept one by one; a longer playlist keeps only the picks people made
 async function voteClips(db, list, items, who, auto) {
   const skip = new Set(Array.isArray(auto) ? auto.filter(n => Number.isInteger(n) && n >= 0) : []);
   const clips = [], codes = new Set();
@@ -2391,22 +2437,36 @@ async function voteClips(db, list, items, who, auto) {
     else if (c) { clips.push({ code: c[1], start: Number(c[2]), end: c[3] != null ? Number(c[3]) : null, auto: skip.has(i) }); codes.add(c[1]); }
   });
   if (codes.size) {
-    const list2 = [...codes];
-    const { results } = await db.prepare(`SELECT code, track FROM song_codes WHERE code IN (${list2.map(() => "?").join(",")})`).bind(...list2).all();
-    const track = new Map(results.map(r => [r.code, r.track]));
+    const all = [...codes], track = new Map();
+    for (let i = 0; i < all.length; i += 90) {
+      const part = all.slice(i, i + 90);
+      const { results } = await db.prepare(`SELECT code, track FROM song_codes WHERE code IN (${part.map(() => "?").join(",")})`).bind(...part).all();
+      for (const r of results) track.set(r.code, r.track);
+    }
     for (const c of clips) if (c.code) c.track = track.get(c.code) || null;
   }
+  // Times the page filled in stay "filled in" while they don't change, whoever saves the playlist next
+  const key = v => `${v.track}$${v.start}-${v.end}`;
   const { results: before } = await db.prepare(`SELECT track, start, "end" AS "end", auto FROM clip_votes WHERE list = ?`).bind(list).all();
-  const wasAuto = new Set(before.filter(v => v.auto).map(v => `${v.track}$${v.start}-${v.end}`));
-  const at = Date.now(), seen = new Set();
-  const writes = [db.prepare("DELETE FROM clip_votes WHERE list = ?").bind(list)];
+  const memo = await db.prepare("SELECT clips FROM list_auto WHERE list = ?").bind(list).first();
+  const wasAuto = new Set([...before.filter(v => v.auto).map(key), ...(memo && memo.clips ? memo.clips.split(",") : [])]);
+  const at = Date.now(), seen = new Set(), rows = [];
   for (const c of clips) {
     if (!c.track || seen.has(c.track) || (c.end != null && c.end <= c.start)) continue;
     seen.add(c.track);
-    const auto = c.auto || wasAuto.has(`${c.track}$${c.start}-${c.end}`);
-    writes.push(db.prepare(`INSERT INTO clip_votes (list, track, start, "end", who, auto, at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .bind(list, c.track, c.start, c.end, who, auto ? 1 : 0, at));
+    rows.push({ track: c.track, start: c.start, end: c.end, auto: c.auto || wasAuto.has(key(c)) });
   }
+  const long = rows.length > VOTES_KEPT;
+  const kept = long ? rows.filter(r => !r.auto).slice(0, VOTES_KEPT) : rows;
+  const writes = [db.prepare("DELETE FROM clip_votes WHERE list = ?").bind(list)];
+  for (let i = 0; i < kept.length; i += VOTE_ROWS) {
+    const part = kept.slice(i, i + VOTE_ROWS);
+    writes.push(db.prepare(`INSERT INTO clip_votes (list, track, start, "end", who, auto, at) VALUES ${part.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(", ")}`)
+      .bind(...part.flatMap(c => [list, c.track, c.start, c.end, who, c.auto ? 1 : 0, at])));
+  }
+  writes.push(long
+    ? db.prepare("INSERT INTO list_auto (list, clips) VALUES (?, ?) ON CONFLICT (list) DO UPDATE SET clips = excluded.clips").bind(list, rows.filter(r => r.auto).map(key).join(","))
+    : db.prepare("DELETE FROM list_auto WHERE list = ?").bind(list));
   await db.batch(writes);
 }
 
@@ -2514,7 +2574,8 @@ function genreTag(raw) {
 
 async function genreStatus({ env }) {
   const search = spotifySearchOn(env) ? (await spotifySearchState(env)) : "off";
-  return json({ genres: ITUNES_GENRES.map(([slug, name, , group]) => ({ slug, name, group })), tags: !!env.LASTFM_KEY, search },
+  const played = env.DB ? await env.DB.prepare("SELECT 1 AS yes FROM play_days WHERE day >= ? AND ctx != 'trending' LIMIT 1").bind(dayOf(Date.now() - 35 * DAY)).first() : null;
+  return json({ genres: ITUNES_GENRES.map(([slug, name, , group]) => ({ slug, name, group })), tags: !!env.LASTFM_KEY, search, trending: !!played },
     200, { "Cache-Control": "public, max-age=300" });
 }
 
@@ -2528,8 +2589,37 @@ async function genreChart({ url, request, env }) {
   return keptOrBuilt(env, request, `itunes:${genre[0]}:${country}`, row => {
     const age = Date.now() - row.built, extra = JSON.parse(row.extra || "{}");
     return age < (extra.pending ? ITUNES_RETRY : ITUNES_KEEP);
-  }, () => buildItunes(genre, country, env));
+  }, () => buildItunes(genre, country, env), { ask: "apple", feed: itunesFeed(genre[2], country) });
 }
+
+// POST /genre { genre, country, songs: [{ title, artist }] }: the same chart from the songs the
+// visitor's own browser read in Apple's feed. Apple turns away some of Cloudflare's addresses, so
+// when it doesn't answer the Worker, GET /genre says ask: "apple" with the feed's address, the page
+// reads the feed itself (Apple lets any page), and only the matching is done here. Nothing is kept
+// as the chart for others: what a browser sends can't be trusted to be Apple's.
+async function genreFromBrowser({ body, request, env }) {
+  if (!env.DB) return notSetUp();
+  const genre = itunesGenre(String((body && body.genre) || "").toLowerCase());
+  const country = String((body && body.country) || "").toLowerCase();
+  if (!genre) return json({ error: "Spotiky has no chart for that genre" }, 400);
+  if (!COUNTRY_RE.test(country)) return json({ error: "That isn't a country code" }, 400);
+  const songs = sentSongs(body.songs, 100).map((song, i) => ({ rank: i + 1, title: song.title, artist: song.artist }));
+  if (!songs.length) return json({ error: `Apple has no ${genre[1]} chart in this country today`, none: true }, 404);
+  if (!(await allow(env.DB, "genre:" + (await ipKey(request, env)), GENRE_BUILDS_PER_HOUR, HOUR))) {
+    return json({ error: "Too many charts made from here. Try again in a while." }, 429);
+  }
+  const { ids, pending } = await matchSongs(songs, env, country);
+  const built = chartFrom(genre[1], songs, ids, { pending });
+  return json({ from: "itunes", by: "browser", genre: genre[0], country, name: built.name, items: built.items, built: Date.now(),
+    missing: built.extra.missing, total: built.extra.total });
+}
+
+// Songs as a browser sent them: titles and artists, cut to size
+const sentSongs = (list, most) => (Array.isArray(list) ? list : []).slice(0, most).map(song => ({
+  title: String((song && song.title) || "").trim().slice(0, 200),
+  artist: String((song && song.artist) || "").trim().slice(0, 200),
+  duration: song && Number.isFinite(song.duration) && song.duration > 0 && song.duration < 86400 ? Math.round(song.duration) : null,
+})).filter(song => song.title && song.artist);
 
 // GET /tag?tag=nightcore: the songs Last.fm listeners tag with it most, as Spotify songs
 async function tagChart({ url, request, env }) {
@@ -2546,7 +2636,7 @@ async function tagChart({ url, request, env }) {
 
 // A chart from the database while fresh; else built now, unless this visitor has built too many
 // lately or the source is down, when the old one (if any) is better than nothing
-async function keptOrBuilt(env, request, key, fresh, build) {
+async function keptOrBuilt(env, request, key, fresh, build, orElse = null) {
   const db = env.DB;
   const kept = await db.prepare("SELECT * FROM genre_charts WHERE key = ?").bind(key).first();
   if (kept && fresh(kept)) return json(chartReply(kept), 200, GENRE_CACHE);
@@ -2558,7 +2648,7 @@ async function keptOrBuilt(env, request, key, fresh, build) {
     built = await build();
   } catch (err) {
     console.log(`Couldn't build the chart ${key}: ${err}`);
-    return kept ? json(chartReply(kept), 200, GENRE_CACHE) : json({ error: "Couldn't make this chart right now. Try again in a minute." }, 503);
+    return kept ? json(chartReply(kept), 200, GENRE_CACHE) : json({ error: "Couldn't make this chart right now. Try again in a minute.", ...(orElse || {}) }, 503);
   }
   if (built.none) return json({ error: built.none, none: true }, 404);
   const row = { key, name: built.name, items: JSON.stringify(built.items), built: Date.now(), extra: JSON.stringify(built.extra || {}) };
@@ -2575,8 +2665,9 @@ function chartReply(row) {
   return kind === "itunes" ? { from: "itunes", genre: a, country: b, ...base } : { from: "lastfm", tag: row.key.slice(4), ...base };
 }
 
+const itunesFeed = (id, country) => `https://itunes.apple.com/${country}/rss/topsongs/limit=100/genre=${id}/json`;
 async function buildItunes([slug, name, id], country, env) {
-  const res = await fetch(`https://itunes.apple.com/${country}/rss/topsongs/limit=100/genre=${id}/json`, { headers: { "User-Agent": LRCLIB_AGENT } });
+  const res = await fetch(itunesFeed(id, country), { headers: { "User-Agent": LRCLIB_AGENT } });
   if (res.status === 400 || res.status === 404) return { none: "Apple has no iTunes Store in that country" };
   if (!res.ok) throw new Error(`iTunes said ${res.status}`);
   const feed = ((await res.json().catch(() => null)) || {}).feed;
@@ -2653,7 +2744,7 @@ async function matchSongs(songs, env, country) {
     const { results } = await db.prepare(`SELECT key, id, via, checked FROM song_matches WHERE key IN (${part.map(() => "?").join(",")})`).bind(...part).all();
     for (const r of results || []) saved.set(r.key, r);
   }
-  const search = spotifySearchOn(env);
+  const search = spotifySearchOn(env) && !searchPaused(env);
   const now = Date.now();
   const todo = [];
   keys.forEach((k, i) => {
@@ -2764,8 +2855,13 @@ async function spotifySearch(token, song, country, spend) {
   const lang = country && SEARCH_LANGS[country];
   for (const [q, need] of queries) {
     if (!spend()) return null;
-    const res = await fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: "track", limit: "5", ...(country ? { market: country.toUpperCase() } : {}) })}`,
+    const ask = () => fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: "track", limit: "5", ...(country ? { market: country.toUpperCase() } : {}) })}`,
       { headers: { "Authorization": `Bearer ${token}`, ...(lang ? { "Accept-Language": lang } : {}) } });
+    let res = await ask();
+    if (res.status >= 500 && spend()) {   // Spotify's 502s and 503s usually pass: once more, then give up
+      await new Promise(done => setTimeout(done, 300));
+      res = await ask();
+    }
     if (res.status === 429) throw new SearchStop("busy");
     if (res.status === 401) { searchToken = null; throw new SearchStop("token expired"); }
     if (res.status === 403) throw new SearchStop("refused 403");
@@ -2816,6 +2912,417 @@ async function spotifySearchState(env) {
     await noteSearch(env.DB, state).catch(() => {});
     return state;
   }
+}
+
+// ---- Songs in one go ---------------------------------------------------------------------------
+// GET /songs?ids=ID1,ID2,…(&hooks=1): what Spotiky already knows about up to 60 songs, in one
+// answer. Names, artists, covers and lengths are kept in the table `songs` whenever a song is
+// looked up (GET /?id=…); with hooks=1 each song's best part comes too, when it's already known.
+// Nothing is asked of Spotify or LRCLIB here: the page asks for the songs in `missing`, and for
+// best parts that aren't in `hooks`, one at a time as before. A list of 50 songs that others have
+// played costs the page one request, not a hundred.
+const SONGS_AT_ONCE = 60;
+const SONG_KEEP = 90 * DAY;
+
+async function songsBatch({ url, env }) {
+  if (!env.DB) return notSetUp();
+  const db = env.DB;
+  const ids = [...new Set(String(url.searchParams.get("ids") || "").split(",").filter(Boolean))];
+  if (!ids.length || ids.length > SONGS_AT_ONCE || !ids.every(id => ID_RE.test(id))) return json({ error: `Send up to ${SONGS_AT_ONCE} song IDs` }, 400);
+  const marks = ids.map(() => "?").join(","), now = Date.now();
+  const { results } = await db.prepare(`SELECT * FROM songs WHERE id IN (${marks})`).bind(...ids).all();
+  const songs = {};
+  for (const r of results || []) {
+    if (now - r.checked < SONG_KEEP) songs[r.id] = { name: r.title, artist: r.artist || null, image: r.image || null, duration: r.duration || null };
+  }
+  const hooks = {};
+  if (url.searchParams.get("hooks") === "1") {
+    const [kept, votes] = await Promise.all([
+      db.prepare(`SELECT * FROM hooks WHERE track IN (${marks})`).bind(...ids).all(),
+      db.prepare(`SELECT v.track AS track, v.start AS start, v."end" AS "end", v.who AS who FROM clip_votes v LEFT JOIN shelf s ON s.id = v.list
+        WHERE v.track IN (${marks}) AND v.auto = 0 AND s.deleted IS NULL LIMIT 5000`).bind(...ids).all(),
+    ]);
+    const keptBy = new Map((kept.results || []).map(h => [h.track, h]));
+    for (const id of ids) {
+      const people = pickOf((votes.results || []).filter(v => v.track === id));
+      const k = keptBy.get(id);
+      const fresh = k && now - k.checked < hookKeep(k.source) ? k : null;
+      if (people && people.people >= 2) hooks[id] = hookReply(id, people);
+      else if (fresh) hooks[id] = hookReply(id, people && fresh.source === "guess" ? people : fresh);   // one person's clip beats a guess, but not the chorus
+    }
+  }
+  return json({ songs, hooks, missing: ids.filter(id => !songs[id]) }, 200, { "Cache-Control": "public, max-age=300" });
+}
+
+const songWrite = (db, id, song) => db.prepare(`INSERT INTO songs (id, title, artist, image, duration, checked) VALUES (?, ?, ?, ?, ?, ?)
+  ON CONFLICT (id) DO UPDATE SET title = excluded.title, artist = COALESCE(excluded.artist, songs.artist),
+  image = COALESCE(excluded.image, songs.image), duration = COALESCE(excluded.duration, songs.duration), checked = excluded.checked`)
+  .bind(id, song.title, song.artist || null, song.image || null, song.duration || null, Date.now());
+async function keepSong(db, id, song) {
+  const write = () => songWrite(db, id, song).run();
+  try {
+    await write();
+  } catch (err) {
+    if (!/no such table/i.test(String(err && err.message))) throw err;
+    await upgradeDB(db);
+    await write();
+  }
+}
+
+// ---- Search: a song by its name -------------------------------------------------------------------
+// GET /search?q=blinding lights → { songs: [{ id, title, artist, image, thumb, duration }], via }
+// Up to 8 songs. Spotify's own search when the search app is set up and answering, with the
+// visitor's country as the market, so what's found plays there. Otherwise Apple's (iTunes Search,
+// no key), each song matched to its Spotify ID the way the genre charts' songs are; those come
+// without covers, which the page gets from Spotify once a song is picked. An answer is kept a day
+// for a query and country, an hour when it came by way of Apple (table searches).
+const SEARCH_PER_HOUR = 240;   // fresh searches one visitor can run in an hour
+const SEARCH_SONGS = 8;
+const SEARCH_KEEP = DAY, SEARCH_KEEP_APPLE = HOUR;
+let searchPause = null;        // { app, until }: Spotify's search said no, so it isn't asked again for a bit
+const searchPaused = env => {
+  const app = searchApp(env);
+  return !!(app && searchPause && searchPause.app === `${app.id}:${app.secret}` && searchPause.until > Date.now());
+};
+
+async function search({ url, request, env, ctx }) {
+  if (!env.DB) return notSetUp();
+  const db = env.DB;
+  const q = String(url.searchParams.get("q") || "").normalize("NFKC").replace(/\s+/g, " ").trim();
+  if ([...q].length < 2) return json({ error: "Type at least two letters of the song's name" }, 400);
+  if ([...q].length > 80) return json({ error: "That's too long to search for. Try just the song's name." }, 400);
+  const cc = String((request.cf && request.cf.country) || request.headers.get("CF-IPCountry") || "").toLowerCase();
+  const country = /^[a-z]{2}$/.test(cc) && cc !== "xx" ? cc : "us";
+  const key = `${country}|${q.toLowerCase()}`;
+  const kept = await db.prepare("SELECT items, via, at FROM searches WHERE q = ?").bind(key).first();
+  const old = (() => { try { const a = JSON.parse(kept.items); return Array.isArray(a) ? a : null; } catch (err) { return null; } })();
+  const answer = (songs, via) => json({ songs, via }, 200, { "Cache-Control": "public, max-age=300" });
+  if (old && Date.now() - kept.at < (kept.via === "spotify" ? SEARCH_KEEP : SEARCH_KEEP_APPLE)) return answer(old, kept.via);
+  if (!(await allow(db, "search:" + (await ipKey(request, env)), SEARCH_PER_HOUR, HOUR))) {
+    return json({ error: "Too many searches from here. Paste the song's Spotify link instead, or try again in a while." }, 429);
+  }
+  let songs = null, via = "spotify";
+  const app = searchApp(env);
+  if (app && !searchPaused(env)) {
+    try {
+      songs = await spotifyFind(env, q, country);
+    } catch (err) {
+      if (!(err instanceof SearchStop)) throw err;
+      searchPause = { app: `${app.id}:${app.secret}`, until: Date.now() + (err.state === "busy" ? 30000 : 5 * 60000) };
+      await noteSearch(db, err.state).catch(() => {});
+    }
+  }
+  if (!songs) { songs = await appleFind(env, q, country); via = "apple"; }
+  if (!songs) {
+    if (old) return answer(old, kept.via);   // an old answer beats none
+    // Apple didn't answer here either: the visitor's browser can ask it (POST /search)
+    return json({ error: "Search isn't answering right now. Paste the song's Spotify link instead.", ask: "apple", country }, 503);
+  }
+  const writes = [db.prepare(`INSERT INTO searches (q, items, via, at) VALUES (?, ?, ?, ?)
+    ON CONFLICT (q) DO UPDATE SET items = excluded.items, via = excluded.via, at = excluded.at`).bind(key, JSON.stringify(songs), via, Date.now())];
+  if (via === "spotify") for (const song of songs) writes.push(songWrite(db, song.id, song));   // so GET /songs knows them
+  if (Math.random() < 0.02) writes.push(db.prepare("DELETE FROM searches WHERE at < ?").bind(Date.now() - 2 * SEARCH_KEEP));
+  const keep = db.batch(writes).catch(err => console.log(`search: couldn't keep the answer for "${q}": ${err}`));
+  if (ctx && ctx.waitUntil) ctx.waitUntil(keep); else await keep;
+  return answer(songs, via);
+}
+
+// POST /search { q, country, songs: [{ title, artist, duration }] }: Apple's answer as the visitor's
+// own browser read it, for when Apple doesn't answer the Worker (GET /search then says ask: "apple").
+// The songs are put in order and matched to their Spotify IDs here. Nothing is kept as the answer
+// for others: what a browser sends can't be trusted to be Apple's.
+async function searchFromBrowser({ body, request, env }) {
+  if (!env.DB) return notSetUp();
+  const q = String((body && body.q) || "").normalize("NFKC").replace(/\s+/g, " ").trim();
+  if ([...q].length < 2 || [...q].length > 80) return json({ error: "That isn't something to search for" }, 400);
+  const cc = String((body && body.country) || "").toLowerCase();
+  const country = COUNTRY_RE.test(cc) ? cc : "us";
+  const found = appleOrder(sentSongs(body.songs, 20), q);
+  if (!found.length) return json({ songs: [], via: "apple" });
+  if (!(await allow(env.DB, "found:" + (await ipKey(request, env)), SEARCH_PER_HOUR, HOUR))) {
+    return json({ error: "Too many searches from here. Paste the song's Spotify link instead, or try again in a while." }, 429);
+  }
+  return json({ songs: await matchFound(found, env, country), via: "apple" });
+}
+
+// Spotify's search, as the songs it found. A token that ran out early is asked for again, a
+// country Spotify isn't in is searched without a market, and a 502 or 503 is tried once more.
+async function spotifyFind(env, q, country) {
+  let market = country.toUpperCase();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const token = await spotifyAccess(env);
+    const ask = () => fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: "track", limit: String(SEARCH_SONGS), ...(market ? { market } : {}) })}`,
+      { headers: { "Authorization": `Bearer ${token}` } });
+    let res = await ask();
+    if (res.status >= 500) {
+      await new Promise(done => setTimeout(done, 300));
+      res = await ask();
+    }
+    if (res.status === 401) { searchToken = null; continue; }
+    if (res.status === 400 && market) { market = ""; continue; }
+    if (res.status === 429) throw new SearchStop("busy");
+    if (!res.ok) throw new SearchStop(`refused ${res.status}`);
+    const data = await res.json().catch(() => null);
+    const tracks = (data && data.tracks && Array.isArray(data.tracks.items)) ? data.tracks.items : [];
+    const had = new Set();
+    return tracks.filter(t => t && ID_RE.test(t.id || "") && t.name && !had.has(t.id) && had.add(t.id)).map(t => {
+      const covers = ((t.album && Array.isArray(t.album.images)) ? t.album.images : [])
+        .filter(i => i && /^https:\/\/[a-z0-9.-]+\.(?:scdn\.co|spotifycdn\.com)\//.test(i.url || ""))
+        .sort((a, b) => (a.width || 0) - (b.width || 0));
+      const image = (covers.find(i => (i.width || 0) >= 300) || covers[covers.length - 1] || {}).url || null;
+      return {
+        id: t.id,
+        title: String(t.name).slice(0, 200),
+        artist: (t.artists || []).map(a => a && a.name).filter(Boolean).join(", ").slice(0, 200) || null,
+        image,
+        thumb: (covers[0] || {}).url || image,
+        duration: Number.isFinite(t.duration_ms) ? Math.round(t.duration_ms / 1000) : null,
+      };
+    });
+  }
+  throw new SearchStop("token expired");
+}
+
+// Apple's search, for when Spotify's isn't there: names from the iTunes Store, IDs from the matcher
+async function appleFind(env, q, country) {
+  const ask = async store => {
+    const res = await fetch(`https://itunes.apple.com/search?${new URLSearchParams({ term: q, media: "music", entity: "song", limit: "20", country: store })}`,
+      { headers: { "User-Agent": LRCLIB_AGENT } });
+    if (!res.ok) return res.status === 400 ? [] : null;   // 400: a country with no iTunes Store
+    const data = await res.json().catch(() => null);
+    return (data && Array.isArray(data.results)) ? data.results : null;
+  };
+  try {
+    let results = await ask(country);
+    if (results && !results.length && country !== "us") results = await ask("us");   // nothing in that country's store (South Korea's has no songs)
+    if (!results) return null;
+    const found = appleOrder(results.filter(r => r && r.trackName && r.artistName && (r.kind === "song" || r.wrapperType === "track")).map(r => ({
+      title: String(r.trackName).slice(0, 200),
+      artist: String(r.artistName).slice(0, 200),
+      duration: Number.isFinite(r.trackTimeMillis) ? Math.round(r.trackTimeMillis / 1000) : null,
+    })), q);
+    return found.length ? await matchFound(found, env, country) : [];
+  } catch (err) {
+    console.log(`Apple search failed: ${err}`);
+    return null;
+  }
+}
+// Apple's songs with their Spotify IDs: those that have one, each once, the first 8
+async function matchFound(found, env, country) {
+  const { ids } = await matchSongs(found, env, country);
+  const had = new Set(), songs = [];
+  found.forEach((song, i) => {
+    const id = ids[i];
+    if (!id || had.has(id) || songs.length >= SEARCH_SONGS) return;
+    had.add(id);
+    songs.push({ id, title: song.title, artist: song.artist, image: null, thumb: null, duration: song.duration });
+  });
+  return songs;
+}
+
+// Apple's own order often has remixes and covers ahead of the song itself. First come songs whose
+// whole title is in the search (the longer the title, the better it fits); among those, songs by
+// an artist the search names; then by the artist with the most of these songs (the song itself
+// is on more records than any cover of it); then plain titles ahead of "(Live)" and "- Remix".
+function appleOrder(found, q) {
+  const asked = fold(q), count = new Map();
+  const artistOf = song => fold(leadArtist(song.artist));
+  for (const song of found) count.set(artistOf(song), (count.get(artistOf(song)) || 0) + 1);
+  const place = (song, i) => {
+    const artist = artistOf(song), title = fold(plainTitle(song.title));
+    const fits = title.length >= 2 && asked.includes(title) ? title.length : 0;
+    const rest = fits ? asked.replace(title, "") : asked;
+    const named = rest.length >= 3 && artist.length >= 3 && (rest.includes(artist) || artist.includes(rest));
+    return [-fits, named ? 0 : 1, -count.get(artist), /[(\[]| - /.test(song.title) ? 1 : 0, i];
+  };
+  return found.map((song, i) => [place(song, i), song])
+    .sort((a, b) => a[0][0] - b[0][0] || a[0][1] - b[0][1] || a[0][2] - b[0][2] || a[0][3] - b[0][3] || a[0][4] - b[0][4])
+    .map(pair => pair[1]);
+}
+
+// ---- What gets used: counts, never people ---------------------------------------------------------
+// POST /seen: the page says what happened and the Worker adds it to the day's counts, by kind of
+// page, the visitor's country and the site they came from. No cookies, no visitor IDs, and no
+// address is kept (one is hashed for the hour's rate limit, like everywhere else here). A browser
+// that asks not to be tracked sends nothing.
+//   { e: "view",  k: "genre:k-pop", r: "discord.com" }     a page opened
+//   { e: "plays", k: "genre:k-pop", t: ["ID1", "ID2"] }    songs that started playing: each adds to the plays, and to a
+//                                                         song's listeners that day when this visitor hasn't played it yet today
+//                                                         (told by a scrambled mark of visitor, song and day, kept two days)
+//   { e: "did",   k: "list", w: "save" }                   a thing done: see DID
+// GET /stats?days=14 gives the counts back (with ?key=… when the secret STATS_KEY is set).
+const SEEN_PER_HOUR = 240;
+const KIND_RE = /^[a-z]{2,12}(?::[\p{L}\p{N}][\p{L}\p{N} &'+.\-]{0,39})?$/u;
+const REF_RE = /^[a-z0-9][a-z0-9.\-]{0,59}$/;
+const DID = new Set(["save", "copy", "share", "shuffle", "repeat", "length", "long", "wall", "best", "search", "pick"]);
+
+async function seen({ body, request, env }) {
+  const no = (status = 200) => json({ ok: false }, status);
+  if (!env.DB || !body || typeof body !== "object") return no();
+  const db = env.DB;
+  const kind = typeof body.k === "string" && KIND_RE.test(body.k) ? body.k : null;
+  if (!kind) return no();
+  const who = await ipKey(request, env);
+  if (!(await allow(db, "seen:" + who, SEEN_PER_HOUR, HOUR))) return no(429);
+  const cc = String((request.cf && request.cf.country) || request.headers.get("CF-IPCountry") || "").toUpperCase();
+  const country = /^[A-Z]{2}$/.test(cc) ? cc : "XX";
+  const day = new Date().toISOString().slice(0, 10);
+  const bump = (what, ref, n) => db.prepare(`INSERT INTO stat_days (day, what, key, country, ref, n) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (day, what, key, country, ref) DO UPDATE SET n = n + excluded.n`).bind(day, what, kind, country, ref, n);
+  if (body.e === "view") {
+    await bump("view", typeof body.r === "string" && REF_RE.test(body.r) ? body.r : "", 1).run();
+  } else if (body.e === "plays") {
+    const ids = [...new Set(Array.isArray(body.t) ? body.t.filter(id => typeof id === "string" && ID_RE.test(id)) : [])].slice(0, 24);
+    if (!ids.length) return no();
+    const marks = await Promise.all(ids.map(id => keyed(env, `heard:${day}:${who}:${id}`)));
+    const { results } = await db.prepare(`INSERT INTO play_marks (mark, day) VALUES ${ids.map(() => "(?, ?)").join(", ")}
+      ON CONFLICT (mark) DO NOTHING RETURNING mark`).bind(...marks.flatMap(m => [m, day])).all();
+    const fresh = new Set((results || []).map(r => r.mark));
+    const heard = ids.filter((id, i) => fresh.has(marks[i]));   // the songs this visitor hadn't played yet today
+    const writes = [bump("songs", "", ids.length)];
+    if (heard.length) {
+      writes.push(db.prepare(`INSERT INTO play_days (day, track, ctx, country, n) VALUES ${heard.map(() => "(?, ?, ?, ?, 1)").join(", ")}
+        ON CONFLICT (day, track, ctx, country) DO UPDATE SET n = n + 1`).bind(...heard.flatMap(id => [day, id, kind, country])));
+    }
+    if (Math.random() < 0.02) writes.push(db.prepare("DELETE FROM play_marks WHERE day < ?").bind(new Date(Date.now() - 2 * DAY).toISOString().slice(0, 10)));
+    await db.batch(writes);
+  } else if (body.e === "did" && DID.has(body.w)) {
+    await bump("did:" + body.w, "", 1).run();
+  } else {
+    return no();
+  }
+  return json({ ok: true });
+}
+
+async function stats({ url, env }) {
+  if (!env.DB) return notSetUp();
+  if (env.STATS_KEY && !sameText(String(url.searchParams.get("key") || ""), String(env.STATS_KEY))) return json({ error: "This needs the stats key" }, 403);
+  const db = env.DB;
+  const days = Math.min(Math.max(parseInt(url.searchParams.get("days"), 10) || 14, 1), 90);
+  const since = new Date(Date.now() - (days - 1) * DAY).toISOString().slice(0, 10);
+  const rows = async (sql, ...args) => (await db.prepare(sql).bind(...args).all()).results || [];
+  const [dayRows, kindRows, countries, refs, songs, totals] = await Promise.all([
+    rows("SELECT day, what, SUM(n) AS n FROM stat_days WHERE day >= ? GROUP BY day, what ORDER BY day", since),
+    rows("SELECT key, what, SUM(n) AS n FROM stat_days WHERE day >= ? GROUP BY key, what", since),
+    rows("SELECT country, SUM(n) AS views FROM stat_days WHERE day >= ? AND what = 'view' GROUP BY country ORDER BY views DESC LIMIT 40", since),
+    rows("SELECT ref, SUM(n) AS views FROM stat_days WHERE day >= ? AND what = 'view' GROUP BY ref ORDER BY views DESC LIMIT 40", since),
+    rows(`SELECT p.track AS id, SUM(p.n) AS listeners, s.title AS title, s.artist AS artist FROM play_days p LEFT JOIN songs s ON s.id = p.track
+      WHERE p.day >= ? GROUP BY p.track ORDER BY listeners DESC, p.track LIMIT 40`, since),
+    db.prepare(`SELECT (SELECT COUNT(*) FROM playlists) AS playlists, (SELECT COUNT(*) FROM songs) AS songs,
+      (SELECT COUNT(*) FROM hooks) AS bestParts, (SELECT COUNT(*) FROM hooks WHERE source = 'lyrics') AS fromLyrics,
+      (SELECT COUNT(DISTINCT track) FROM clip_votes WHERE auto = 0) AS songsPeoplePicked, (SELECT COUNT(*) FROM genre_charts) AS charts`).first(),
+  ]);
+  const byDay = {}, byKind = {};
+  for (const r of dayRows) (byDay[r.day] = byDay[r.day] || {})[r.what] = r.n;
+  for (const r of kindRows) (byKind[r.key] = byKind[r.key] || {})[r.what] = r.n;
+  const top = Object.entries(byKind).sort((a, b) => ((b[1].view || 0) + (b[1].songs || 0)) - ((a[1].view || 0) + (a[1].songs || 0))).slice(0, 80);
+  return json({ days, since, byDay, byKind: Object.fromEntries(top), byCountry: countries, byRef: refs.map(r => ({ ref: r.ref || "direct", views: r.views })),
+    topSongs: songs, totals }, 200, { "Cache-Control": "no-store" });
+}
+
+// ---- Picks: a listener says "this is its best part" ------------------------------------------------
+// POST /pick { track, start, end }: one pick a person for a song (a new one takes its place),
+// counted with the clips in saved playlists (see peopleHook): two people within a few seconds of
+// each other, and that's the song's best part for everyone. Signed in, the pick is the account's;
+// otherwise it goes by where the request comes from (the same scrambled key the rate limits use).
+const PICKS_PER_HOUR = 40;
+
+async function pick({ body, request, env }) {
+  if (!env.DB) return notSetUp();
+  const db = env.DB;
+  const track = String((body && body.track) || "");
+  const start = Number(body && body.start), end = body && body.end != null ? Number(body.end) : null;
+  if (!ID_RE.test(track) || !Number.isInteger(start) || start < 0 || start > 36000
+    || (end != null && (!Number.isInteger(end) || end <= start || end - start > 600))) {
+    return json({ error: "Send the song and where its best part starts and ends" }, 400);
+  }
+  const ip = await ipKey(request, env);
+  if (!(await allow(db, "pick:" + ip, PICKS_PER_HOUR, HOUR))) return json({ error: "Too many picks from here. Try again in a while." }, 429);
+  const who = (await signedIn(request, env)) || "ip:" + ip;
+  await db.prepare(`INSERT INTO clip_votes (list, track, start, "end", who, auto, at) VALUES (?, ?, ?, ?, ?, 0, ?)
+    ON CONFLICT (list, track) DO UPDATE SET start = excluded.start, "end" = excluded."end", who = excluded.who, auto = 0, at = excluded.at`)
+    .bind("pick:" + who, track, start, end == null ? start + HOOK_LEN : end, who, Date.now()).run();
+  const best = await peopleHook(db, track);
+  const with_ = best && Math.abs(best.start - start) <= HOOK_NEAR;   // this pick is in the biggest group
+  return json({ ok: true, people: with_ ? best.people : 1, best: best ? hookReply(track, best) : null });
+}
+
+// ---- Trending: what listeners here play most ------------------------------------------------------
+// GET /trending?in=…&span=week|month&at=…: songs ranked by listeners (one a day for a song, see
+// POST /seen) over a week (Monday to Sunday, UTC) or a month:
+//   in=all           everywhere on Spotiky
+//   in=genre:k-pop   on one kind of chart or page (also tag:nightcore, chart:<name>)
+//   in=country:ca    by listeners in one country
+// with each song's place the period before, the periods that have something to show (the
+// history), and the places with something to rank. Plays on the trending pages themselves
+// aren't ranked, or the top would keep itself on top.
+const TREND_SONGS = 50;
+const dayOf = ms => new Date(ms).toISOString().slice(0, 10);
+function weekAt(ms) {   // the ISO week a moment falls in: 2026-W50 is December 7 to 13
+  const d = new Date(ms);
+  const mon = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  const year = new Date(mon + 3 * DAY).getUTCFullYear();   // a week belongs to the year its Thursday is in
+  const jan4 = Date.UTC(year, 0, 4), week1 = jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * DAY;
+  const n = Math.round((mon - week1) / (7 * DAY)) + 1;
+  return { id: `${year}-W${String(n).padStart(2, "0")}`, from: dayOf(mon), to: dayOf(mon + 6 * DAY), before: mon - 7 * DAY };
+}
+function monthAt(ms) {
+  const d = new Date(ms), y = d.getUTCFullYear(), m = d.getUTCMonth();
+  return { id: `${y}-${String(m + 1).padStart(2, "0")}`, from: dayOf(Date.UTC(y, m, 1)), to: dayOf(Date.UTC(y, m + 1, 1) - DAY), before: Date.UTC(y, m - 1, 1) };
+}
+// A period by its name ("2026-W50", "2026-12"), the one now when there's no name, or null
+function periodOf(span, name) {
+  if (!name) return (span === "month" ? monthAt : weekAt)(Date.now());
+  const w = span === "week" && String(name).match(/^(\d{4})-W(\d{2})$/i), m = span === "month" && String(name).match(/^(\d{4})-(\d{2})$/);
+  if (w) {
+    const jan4 = Date.UTC(Number(w[1]), 0, 4), week1 = jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * DAY;
+    const p = weekAt(week1 + (Number(w[2]) - 1) * 7 * DAY);
+    return p.id === `${w[1]}-W${w[2]}` ? p : null;   // a year has 52 or 53 weeks
+  }
+  return m && Number(m[2]) >= 1 && Number(m[2]) <= 12 ? monthAt(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1)) : null;
+}
+function trendFilter(where) {
+  if (where === "all") return { sql: "p.ctx != 'trending'", args: [] };
+  const country = where.match(/^country:([a-z]{2})$/);
+  if (country) return { sql: "p.country = ? AND p.ctx != 'trending'", args: [country[1].toUpperCase()] };
+  return where.includes(":") && KIND_RE.test(where) ? { sql: "p.ctx = ?", args: [where] } : null;
+}
+
+async function trending({ url, env }) {
+  if (!env.DB) return notSetUp();
+  const db = env.DB;
+  const where = String(url.searchParams.get("in") || "all").toLowerCase();
+  const span = url.searchParams.get("span") === "month" ? "month" : "week";
+  const at = span === "month" ? monthAt : weekAt;
+  const filter = trendFilter(where), period = periodOf(span, url.searchParams.get("at"));
+  if (!filter || !period) return json({ error: "Spotiky has no trending chart like that" }, 400);
+  const top = (p, limit) => db.prepare(`SELECT p.track AS id, SUM(p.n) AS listeners FROM play_days p
+    WHERE p.day >= ? AND p.day <= ? AND ${filter.sql} GROUP BY p.track ORDER BY listeners DESC, p.track LIMIT ${limit}`).bind(p.from, p.to, ...filter.args).all();
+  const lately = dayOf(Date.now() - 35 * DAY);
+  const [now, before, days, kinds, countries] = await Promise.all([
+    top(period, TREND_SONGS),
+    top(at(period.before), 200),
+    db.prepare(`SELECT DISTINCT p.day AS day FROM play_days p WHERE ${filter.sql} ORDER BY p.day DESC LIMIT 400`).bind(...filter.args).all(),
+    db.prepare("SELECT ctx, SUM(n) AS n FROM play_days WHERE day >= ? AND ctx LIKE '%:%' GROUP BY ctx ORDER BY n DESC, ctx LIMIT 40").bind(lately).all(),
+    db.prepare("SELECT country, SUM(n) AS n FROM play_days WHERE day >= ? AND ctx != 'trending' AND country != 'XX' GROUP BY country ORDER BY n DESC, country LIMIT 40").bind(lately).all(),
+  ]);
+  const found = now.results || [], names = new Map();
+  if (found.length) {
+    const { results } = await db.prepare(`SELECT id, title, artist FROM songs WHERE id IN (${found.map(() => "?").join(",")})`).bind(...found.map(r => r.id)).all();
+    for (const r of results || []) names.set(r.id, r);
+  }
+  const was = new Map((before.results || []).map((r, i) => [r.id, i + 1]));
+  const items = found.map((r, i) => ({ rank: i + 1, id: r.id, title: (names.get(r.id) || {}).title || null, artist: (names.get(r.id) || {}).artist || null,
+    listeners: r.listeners, was: was.get(r.id) || null }));
+  const periods = [], seenPeriods = new Set();
+  for (const d of days.results || []) {
+    const p = at(Date.parse(d.day + "T00:00:00Z"));
+    if (!seenPeriods.has(p.id) && periods.length < 30) { seenPeriods.add(p.id); periods.push({ id: p.id, from: p.from, to: p.to }); }
+  }
+  const earlier = periods.find(p => p.from < period.from), later = [...periods].reverse().find(p => p.from > period.from);
+  return json({ in: where, span, at: period.id, from: period.from, to: period.to, current: period.id === at(Date.now()).id, items, compared: was.size > 0,
+    periods, earlier: earlier ? earlier.id : null, later: later ? later.id : null,
+    kinds: (kinds.results || []).map(k => k.ctx), countries: (countries.results || []).map(c => c.country.toLowerCase()) }, 200, { "Cache-Control": "public, max-age=300" });
 }
 
 // ---- Song details ------------------------------------------------------------------------
@@ -2932,7 +3439,7 @@ function wordFor(code, words) {
 
 // ---- Previews ----------------------------------------------------------------------------
 
-async function preview(url) {
+async function preview(url, env, ctx) {
   const trackId = url.searchParams.get("id");
 
   if (!trackId || !/^[a-zA-Z0-9]{22}$/.test(trackId)) {
@@ -2959,12 +3466,17 @@ async function preview(url) {
 
     // The playlist maker shows the cover, artist and length beside each song
     const cover = (html && coverIn(html)) || coverFrom(oe);
+    const song = { title: title || null, artist: (html && artistsIn(html)) || null, image: (cover && cover.url) || null, duration: (html && durationIn(html)) || null };
+    if (song.title && env && env.DB) {   // kept, so the next list with this song gets it in one answer (GET /songs)
+      const kept = keepSong(env.DB, trackId, song).catch(err => console.log("Couldn't keep a song: " + err));
+      if (ctx && ctx.waitUntil) ctx.waitUntil(kept); else await kept;
+    }
     return json({
       preview_url: previewUrl,
-      name: title || null,
-      artist: (html && artistsIn(html)) || null,
-      image: (cover && cover.url) || null,
-      duration: (html && durationIn(html)) || null,
+      name: song.title,
+      artist: song.artist,
+      image: song.image,
+      duration: song.duration,
       source: previewUrl ? "embed" : null,
     });
   } catch (err) {
@@ -2999,6 +3511,7 @@ const BOT_WAIT = 4000, PERSON_WAIT = 700;   // milliseconds; Discord gives a who
 const MAKER_CARD = { type: "website", title: "Make a playlist on Spotiky", description: "Line up songs and clips, then share them as one link." };
 const ACCOUNT_CARD = { type: "website", title: "Your Spotiky collection", description: "Your playlists, the codes you named and your clips." };
 const CHARTS_CARD = { type: "website", title: "Spotiky charts", description: "The songs everyone's playing, each at its best part." };
+const TRENDING_CARD = { type: "website", title: "Trending on Spotiky", description: "The songs listeners here played most, each at its best part." };
 // The collection page's sleeve colors, so a playlist's preview matches its sleeve
 const SLEEVES = ["#2b4c7e", "#7a2e3b", "#1f5c4a", "#5b3a82", "#b8532c", "#233d3f", "#8a6d1f", "#2f2f2f", "#3e5f8a", "#6b4f3a", "#1d4b2c", "#4a2545"];
 // …and their record labels, the color of a profile's picture
@@ -3064,6 +3577,7 @@ function pageRoute(url) {
   const at = path.match(/^\/@([a-z0-9._]{3,20})\/?$/i);
   if (at) return { kind: "profile", handle: at[1].toLowerCase() };
   if (/^\/charts\/?$/i.test(path)) return { kind: "page", card: CHARTS_CARD };
+  if (/^\/charts\/trending(\/|$)/i.test(path)) return { kind: "page", card: TRENDING_CARD };
   const genre = path.match(/^\/charts\/genre\/([a-z0-9-]{1,40})(?:\/([a-z]{2}))?\/?$/i);
   if (genre && itunesGenre(genre[1].toLowerCase())) return { kind: "genre", genre: itunesGenre(genre[1].toLowerCase()), country: (genre[2] || "").toLowerCase() };
   const tagged = path.match(/^\/charts\/(?:tag|genre)\/([^/]{1,120})\/?$/i);   // /charts/genre/<not an Apple genre> is a tag too

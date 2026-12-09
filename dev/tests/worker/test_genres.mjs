@@ -3,7 +3,7 @@
 // link previews for spotiky.com/charts/genre/… and /charts/tag/…. Stand-ins for every service.
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { newEnv, get, one, all, T, worker, SONGS } from './fakes.mjs';
+import { newEnv, get, one, all, T, worker, SONGS, post } from './fakes.mjs';
 const check = T.check.bind(T);
 
 const idFor = key => ('G' + createHash('sha1').update(key).digest('hex')).slice(0, 22);   // a made-up Spotify ID, one per song
@@ -243,6 +243,24 @@ check(p.meta('og:title') === 'Top city pop songs, the best parts', '/charts/genr
 
 console.log('### A database from before genre charts');
 env.DB.sql.exec('DROP TABLE genre_charts');
+console.log('### When Apple doesn’t answer the Worker');
+svc.appleDown = true;
+const envB = await newEnv({});
+[st, r] = await get('/genre?genre=k-pop&country=us', envB);
+check(st === 503 && r.ask === 'apple' && r.feed === 'https://itunes.apple.com/us/rss/topsongs/limit=100/genre=51/json' && /Couldn't make this chart/.test(r.error),
+  `no chart, and where the visitor's browser can read it: ${r.feed}`);
+[st, r] = await post('/genre', { genre: 'k-pop', country: 'us', songs: CHARTS['us:51'] }, envB);
+check(st === 200 && r.from === 'itunes' && r.by === 'browser' && r.genre === 'k-pop' && r.country === 'us' && r.name === 'K-Pop' && r.total === 5 && r.built > 0, `the songs the browser read there, sent back: the same chart, ${r.items.length} of ${r.total}`);
+check(ids(r) === '#2 #5' && r.items[0].id === idFor('Golden') && r.missing.map(m => m.rank).join() === '1,3,4', `matched the same way, ranks kept: ${ids(r)}`);
+check(!one(envB, "SELECT 1 AS yes FROM genre_charts WHERE key = 'itunes:k-pop:us'"), 'what a browser sent isn’t kept as the chart for others');
+check((await post('/genre', { genre: 'no-such-genre', country: 'us', songs: CHARTS['us:51'] }, envB))[0] === 400 && (await post('/genre', { genre: 'k-pop', country: 'usa', songs: CHARTS['us:51'] }, envB))[0] === 400,
+  'only for Apple’s genres and real country codes');
+[st, r] = await post('/genre', { genre: 'k-pop', country: 'us', songs: [{ title: '', artist: 'Nobody' }, 'junk', null, { title: 'No artist' }] }, envB);
+check(st === 404 && r.none === true, `nothing usable sent: "${r.error}"`);
+[st, r] = await post('/genre', { genre: 'k-pop', country: 'us', songs: Array.from({ length: 150 }, (_, i) => ({ title: `Tag Song ${i + 1}`, artist: 'Uploader', extra: 'x'.repeat(500) })) }, envB);
+check(st === 200 && r.total === 100 && r.items.length === 100 && r.items[99].rank === 100, 'a hundred songs at most');
+svc.appleDown = false;
+
 env.DB.sql.exec('DROP TABLE song_matches');
 [st, r] = await get('/genre?genre=k-pop&country=us', env);
 check(st === 200 && r.items.length >= 2 && one(env, "SELECT * FROM genre_charts WHERE key = 'itunes:k-pop:us'"), 'the tables are made, and the chart with them');
