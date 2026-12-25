@@ -158,14 +158,14 @@ localStorage) and change how the list plays there, not the list. `pl.order` is t
 (places in `pl.entries`), `pl.pos` the place in that order, `pl.index` the place in the list.
 
 A playlist's link brings 100 songs at most (that's all Spotify's embed page lists). For more,
-someone copies the songs in Spotify's app on a computer (Ctrl+A, Ctrl+C; ⌘A, ⌘C on a Mac) and
+someone copies the songs in Spotify on a computer, in the app or the web player at open.spotify.com
+(Ctrl+A, Ctrl+C; ⌘A, ⌘C on a Mac), and
 pastes: a paste of 50 links or more is read for its song links alone (`manyLinks`), so a file
 exported from Spotify works too. A playlist holds 5,000 songs (`MAX_SONGS` in the page and the
 Worker). The tip at the top has "How to copy a whole playlist" (`#copyTips`).
 
-Only the app copies more than one song. Checked in December 2026: in Spotify's web player, Ctrl+A
-selects the page's text, and several songs selected with Shift-click only offer "Save to your
-Liked Songs" and "Add to playlist". The phone app copies one link at a time, and a phone's
+Both of Spotify's players on a computer copy a whole list: a test with a 658-song playlist at
+open.spotify.com copied all 658 (an earlier check here, which said only the app could, was wrong). The phone app copies one link at a time, and a phone's
 browser gets a page with the first 30 songs and an Open App button. (Spotify's iPhone app opens
 every `open.spotify.com/playlist/…` link except those under `/__noul__/`, which stay in the
 browser; `play.spotify.com` only forwards to `open.spotify.com`.)

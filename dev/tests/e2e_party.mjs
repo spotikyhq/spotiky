@@ -430,11 +430,11 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
   page = await open(ctx, `/playlist/${LONG}`);
   await page.waitForSelector('#sourceHead .more-songs', { timeout: 10000 }).catch(() => {});
   let said = await head(page);
-  check(said.includes('This playlist has 400 songs, and its link brings the first 100.') && said.includes('To add the rest: open it in Spotify’s app, click a song, press Ctrl+A then Ctrl+C, and paste here.'),
+  check(said.includes('This playlist has 400 songs, and its link brings the first 100.') && said.includes('To add the rest: open it in Spotify on a computer (the app or open.spotify.com), click a song, press Ctrl+A then Ctrl+C, and paste here.'),
     `a playlist whose link brings 100 of its 400 songs says so, with the keys to press: "${said.find(x => /^This playlist/.test(x))}"`);
   check(await page.getAttribute('#sourceHead a[href^="spotify:playlist:"]', 'href') === `spotify:playlist:${LONG}` && await text(page, '#sourceHead a[href^="spotify:playlist:"]') === 'Open in the Spotify app'
-    && await page.getAttribute('#sourceHead a[href="https://www.spotify.com/download/"]', 'target') === '_blank' && await page.getAttribute('.paste-all', 'placeholder') === 'Paste the songs here',
-    'a link straight into this playlist in Spotify’s app, one to get the app, and a box to paste into');
+    && await page.getAttribute(`#sourceHead a[href="https://open.spotify.com/playlist/${LONG}"]`, 'target') === '_blank' && await page.getAttribute('.paste-all', 'placeholder') === 'Paste the songs here',
+    'a link straight into this playlist in Spotify’s app, one to its web player, and a box to paste into');
   check(!(await page.$('#sourceHead button')), 'and no send-to-computer button: this is a computer');
   await page.waitForFunction(() => document.querySelectorAll('#rows .row.resolved').length >= 100, null, { timeout: 10000 }).catch(() => {});
   await page.fill('#rows .row:nth-child(3) .t-start', '0:42');
@@ -467,7 +467,7 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
   const mac = await newCtx({ mac: true });
   page = await open(mac, `/playlist/${LONG}`);
   await page.waitForSelector('#sourceHead .more-songs', { timeout: 10000 }).catch(() => {});
-  check((await head(page)).includes('To add the rest: open it in Spotify’s app, click a song, press ⌘A then ⌘C, and paste here.'), 'on a Mac, the Mac keys');
+  check((await head(page)).includes('To add the rest: open it in Spotify on a computer (the app or open.spotify.com), click a song, press ⌘A then ⌘C, and paste here.'), 'on a Mac, the Mac keys');
   await page.close();
   const iphone = await newCtx({ viewport: { width: 390, height: 780 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1' });
   await iphone.addInitScript(() => { navigator.share = data => { window.__shared = data; return Promise.resolve(); }; });
@@ -485,18 +485,18 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
   page = await open(esLong, `/playlist/${LONG}`);
   await page.waitForSelector('#sourceHead .more-songs', { timeout: 10000 }).catch(() => {});
   said = await head(page);
-  check(said.includes('Esta playlist tiene 400 canciones y su enlace trae las primeras 100.') && said.includes('Para añadir el resto: ábrela en la app de Spotify, haz clic en una canción, pulsa Ctrl+A y luego Ctrl+C, y pégalas aquí.')
+  check(said.includes('Esta playlist tiene 400 canciones y su enlace trae las primeras 100.') && said.includes('Para añadir el resto: ábrela en Spotify en una computadora (la app u open.spotify.com), haz clic en una canción, pulsa Ctrl+A y luego Ctrl+C, y pégalas aquí.')
     && /^El enlace de una playlist trae sus primeras 100 canciones\. Para más, .* Cómo copiar una playlist entera$/.test((await page.$$eval('#editorHint > p', ps => ps.map(x => x.textContent.replace(/\s+/g, ' ').trim())))[2]), 'in Spanish too, and the tip at the top');
   await page.close();
   page = await open(ctx, '/');
   await page.waitForSelector('#editorHint');
-  check((await page.$$eval('#editorHint > p', ps => ps.map(x => x.textContent.replace(/\s+/g, ' ').trim())))[2] === "A playlist's link brings its first 100 songs. For more, even thousands, copy them in Spotify's app on a computer and paste here. How to copy a whole playlist"
+  check((await page.$$eval('#editorHint > p', ps => ps.map(x => x.textContent.replace(/\s+/g, ' ').trim())))[2] === "A playlist's link brings its first 100 songs. For more, even thousands, copy them in Spotify on a computer and paste here. How to copy a whole playlist"
     && await page.isHidden('#copyTips'), 'the tip at the top says where copying works, with the ways to copy one tap away');
   await page.click('#copyTipsBtn');
   const tips = await page.$$eval('#copyTips li', ls => ls.map(l => l.textContent.replace(/\s+/g, ' ').trim()));
   check(await page.isVisible('#copyTips') && await page.getAttribute('#copyTipsBtn', 'aria-expanded') === 'true' && tips.length === 3
-    && tips[0] === "On a computer, in Spotify's app: open the playlist (or Liked Songs), click a song, press Ctrl+A then Ctrl+C (⌘A and ⌘C on a Mac), and paste here. Up to 5,000 songs."
-    && /^Spotify's web player and phone app copy one song at a time/.test(tips[1]), `"How to copy a whole playlist" opens them: ${tips.map(t => t.slice(0, 40)).join(' | ')}`);
+    && tips[0] === "On a computer, in Spotify's app or at open.spotify.com: open the playlist (or Liked Songs), click a song, press Ctrl+A then Ctrl+C (⌘A and ⌘C on a Mac), and paste here. Up to 5,000 songs."
+    && /^Spotify's phone app copies one song at a time/.test(tips[1]), `"How to copy a whole playlist" opens them: ${tips.map(t => t.slice(0, 40)).join(' | ')}`);
   await shot(page, 'party-copy-tips');
   await page.click('#copyTipsBtn');
   check(await page.isHidden('#copyTips'), 'and closes them');
