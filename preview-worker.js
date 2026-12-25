@@ -3071,7 +3071,9 @@ async function voteClips(db, list, items, who, auto) {
 // ---- Spotify playlists, albums and artists --------------------------------------------------------
 // GET /spotify/list?id=ID&type=playlist|album|artist: a public playlist's or album's songs, or an
 // artist's top ten, read from Spotify's embed page (the Web API no longer shows other people's
-// playlists to apps like this one). The embed page lists a playlist's first 100 songs.
+// playlists to apps like this one). The embed page lists a playlist's first 100 songs. When a
+// playlist fills them, its page on open.spotify.com says how many it has in all: that's total, so
+// the page can say what's missing.
 const LIST_TYPES = new Set(["playlist", "album", "artist"]);
 async function spotifyList({ url, request, env }) {
   const asked = url.searchParams.get("type"), type = LIST_TYPES.has(asked) ? asked : "playlist";
@@ -3082,7 +3084,41 @@ async function spotifyList({ url, request, env }) {
   }
   const entity = await embedEntity(type, id);
   if (!entity) return json({ error: noList(type) }, 404);
-  return json(spotifyListReply(type, id, entity), 200, { "Cache-Control": "public, max-age=600" });
+  const reply = spotifyListReply(type, id, entity);
+  if (type === "playlist" && entity.trackList.length >= 100) {
+    const total = await playlistTotal(id);
+    if (total > reply.tracks.length) reply.total = total;
+  }
+  return json(reply, 200, { "Cache-Control": "public, max-age=600" });
+}
+
+// How many songs a playlist has, from the music:song_count tag in its page's head. Only the head
+// is read (about 30 KB of a 500 KB page). Spotify sends that page with its tags to a plain browser
+// name like UA; a full Chrome one gets a lighter page without them.
+async function playlistTotal(id) {
+  let reader = null;
+  try {
+    const res = await fetch(`https://open.spotify.com/playlist/${id}`, { headers: { "User-Agent": UA } });
+    if (!res.ok || !res.body) return null;
+    reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let text = "", read = 0;
+    while (read < 300000) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      read += value.length;
+      text += decoder.decode(value, { stream: true });
+      const m = text.match(/<meta name="music:song_count" content="(\d{1,6})"/);
+      if (m) return Number(m[1]);
+      if (text.includes("</head>")) return null;
+      text = text.slice(-400);   // a tag split between two pieces is still found
+    }
+    return null;
+  } catch (err) {
+    return null;
+  } finally {
+    if (reader) reader.cancel().catch(() => {});
+  }
 }
 
 const noList = type => `Spotify doesn't show this ${type}` + (type === "playlist" ? ". Is it public?" : "");

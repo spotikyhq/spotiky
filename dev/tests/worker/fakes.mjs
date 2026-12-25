@@ -5,6 +5,7 @@ import { makeDB } from './d1.mjs';
 export const ID1 = 'A'.repeat(21) + '1', ID2 = 'B'.repeat(21) + '2', ID3 = 'C'.repeat(21) + '3';
 export const SONGS = { [ID1]: ['Blinding Lights', 'The Weeknd'], [ID2]: ['Ocean Eyes', 'Billie Eilish'], [ID3]: ['Dreams', 'Fleetwood Mac'] };
 export const PAGES = {};                       // embed pages that differ from the usual one
+export const SONG_COUNTS = {};                 // what open.spotify.com/playlist/ID pages say a playlist has
 export const spotify = { oembedDown: false };
 export const resend = { down: false, sent: [] };
 
@@ -27,6 +28,12 @@ globalThis.fetch = async (url, init = {}) => {
     const id = decodeURIComponent(oe[1]).split('/').pop();
     if (spotify.oembedDown || !SONGS[id]) return new Response('{"error":"Not found"}', { status: 404 });
     return new Response(JSON.stringify({ type: 'rich', version: '1.0', provider_name: 'Spotify', title: SONGS[id][0], thumbnail_url: 'https://i.scdn.co/x' }), { status: 200 });
+  }
+  const pl = url.match(/^https:\/\/open\.spotify\.com\/playlist\/([A-Za-z0-9]{22})$/);
+  if (pl) {   // a playlist's own page: its head says how many songs it has
+    if (SONG_COUNTS[pl[1]] == null) return new Response('nope', { status: 404 });
+    const head = `<!DOCTYPE html><html><head><title>A playlist</title>${'<meta name="music:song" content="x"/>'.repeat(400)}<meta name="music:song_count" content="${SONG_COUNTS[pl[1]]}"/></head>`;
+    return new Response(head + '<body>' + 'x'.repeat(200000) + '</body></html>', { status: 200 });
   }
   const id = url.split('/').pop();
   if (PAGES[id]) return new Response(PAGES[id], { status: 200 });

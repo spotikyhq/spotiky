@@ -158,9 +158,26 @@ localStorage) and change how the list plays there, not the list. `pl.order` is t
 (places in `pl.entries`), `pl.pos` the place in that order, `pl.index` the place in the list.
 
 A playlist's link brings 100 songs at most (that's all Spotify's embed page lists). For more,
-someone copies the songs in the Spotify desktop app (Ctrl+A, Ctrl+C) and pastes: a paste of 50
-links or more is read for its song links alone (`manyLinks`), so a file exported from Spotify
-works too. A playlist holds 5,000 songs (`MAX_SONGS` in the page and the Worker).
+someone copies the songs in Spotify's app on a computer (Ctrl+A, Ctrl+C; ⌘A, ⌘C on a Mac) and
+pastes: a paste of 50 links or more is read for its song links alone (`manyLinks`), so a file
+exported from Spotify works too. A playlist holds 5,000 songs (`MAX_SONGS` in the page and the
+Worker). The tip at the top has "How to copy a whole playlist" (`#copyTips`).
+
+Only the app copies more than one song. Checked in December 2026: in Spotify's web player, Ctrl+A
+selects the page's text, and several songs selected with Shift-click only offer "Save to your
+Liked Songs" and "Add to playlist". The phone app copies one link at a time, and a phone's
+browser gets a page with the first 30 songs and an Open App button. (Spotify's iPhone app opens
+every `open.spotify.com/playlist/…` link except those under `/__noul__/`, which stay in the
+browser; `play.spotify.com` only forwards to `open.spotify.com`.)
+
+So when a playlist fills the 100, `GET /spotify/list` also gives `total`, from the
+`music:song_count` tag in the head of the playlist's own page (only the head is read). The page
+then says how many are missing (`moreSongs`): on a computer, the keys to press, a link into this
+playlist in the app (`spotify:playlist:ID`), one to get the app, and a box to paste into; on a
+phone, a button that sends the page to a computer (the share sheet, or the link copied). The whole
+playlist pasted onto the first 100 takes their place instead of adding them twice
+(`wholePlaylist`), keeping times someone set on those songs, and the head then says to save it
+with a code for a short link.
 
 From 150 rows on, a list is a long list (`longList()`, `body.long-list`):
 
