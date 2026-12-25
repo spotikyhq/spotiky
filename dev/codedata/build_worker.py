@@ -29,6 +29,8 @@ fills = {
     "/*EMOJI*/": array(emoji),
     "/*TONEABLE*/": json.dumps("".join(toneable), ensure_ascii=False),
     "/*EN_BLOCK*/": json.dumps(en_block),
+    # Party Mode's link preview: the letters it sets, from build_card_font.py
+    "/*CARD_FONT*/": (HERE / "out/card-font.json").read_text(encoding="utf-8"),
 }
 for key, value in fills.items():
     assert t.count(key) == 1, key

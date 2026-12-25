@@ -93,9 +93,11 @@
     .top h1 { margin: 0; }
     .account-btn { width: auto; flex: none; margin: 0; padding: 7px 14px; font-size: 0.85rem; background: #282828; border-radius: 999px; }
     .account-btn:hover { background: #3e3e3e; }
-    .top-live { margin-left: auto; padding: 7px 4px; color: #1DB954; font-size: 0.95rem; font-weight: 700; text-decoration: none; }
-    .top-live:hover { color: #1ed760; }
-    .top-live:focus-visible { outline: 2px solid #1DB954; border-radius: 4px; }
+    .top-party, .top-live { padding: 7px 4px; color: #1DB954; font-size: 0.95rem; font-weight: 700; text-decoration: none; }
+    .top-party { margin-left: auto; }
+    .top-live { margin-left: 10px; }
+    .top-party:hover, .top-live:hover { color: #1ed760; }
+    .top-party:focus-visible, .top-live:focus-visible { outline: 2px solid #1DB954; border-radius: 4px; }
     .account { margin: 4px 0 18px; font-size: 0.9rem; color: #ccc; }
     .account p { margin: 0 0 10px; }
     .account input { margin-bottom: 8px; }
@@ -367,6 +369,7 @@
 <body>
   <header class="top">
     <h1>Spotiky</h1>
+    <a class="top-party" href="/party">Party</a>
     <a class="top-live" href="/live">Live</a>
     <button id="accountBtn" class="account-btn" type="button" onclick="toggleAccount()">Sign in</button>
   </header>
@@ -651,7 +654,7 @@
     // opens the list, with a song, a code or a playlist in it ('playlist' names that list editor,
     // one song or many)
     const view = /^\/account\/?$/i.test(location.pathname) ? 'account'
-      : /^\/@[a-z0-9._]+\/?$/i.test(location.pathname) ? 'profile' : /^\/live(\/|$)/i.test(location.pathname) ? 'live' : 'playlist';
+      : /^\/@[a-z0-9._]+\/?$/i.test(location.pathname) ? 'profile' : /^\/(?:live|party)(\/|$)/i.test(location.pathname) ? 'live' : 'playlist';
 
     let controller = null;
     let pendingAction = null;   // runs once the Spotify player is ready
@@ -4159,9 +4162,10 @@
       });
     }
 
-    // spotiky.com/live, /live/<code> and /live/<code>/screen, drawn by live.js. It has players of its
-    // own (see startPlayer), so the list's one isn't made here.
-    const LIVE_JS = '/live.js?v=1';
+    // spotiky.com/live, /live/<code> and /live/<code>/screen, drawn by live.js, and Party Mode (/party,
+    // /party/<ID>), which live.js hands to party.js. They have players of their own (see startPlayer),
+    // so the list's one isn't made here.
+    const LIVE_JS = '/live.js?v=2';
     function initLiveView() {
       document.getElementById('playlistView').hidden = true;
       document.getElementById('editorHint').hidden = true;
