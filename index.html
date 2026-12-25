@@ -93,6 +93,9 @@
     .top h1 { margin: 0; }
     .account-btn { width: auto; flex: none; margin: 0; padding: 7px 14px; font-size: 0.85rem; background: #282828; border-radius: 999px; }
     .account-btn:hover { background: #3e3e3e; }
+    .top-live { margin-left: auto; padding: 7px 4px; color: #1DB954; font-size: 0.95rem; font-weight: 700; text-decoration: none; }
+    .top-live:hover { color: #1ed760; }
+    .top-live:focus-visible { outline: 2px solid #1DB954; border-radius: 4px; }
     .account { margin: 4px 0 18px; font-size: 0.9rem; color: #ccc; }
     .account p { margin: 0 0 10px; }
     .account input { margin-bottom: 8px; }
@@ -291,6 +294,7 @@
     .play-opts .opt-len { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
     .play-opts select { width: auto; padding: 7px 8px; border-radius: 8px; border: none; background: #222; color: #fff; font: inherit; font-size: 16px; }
     /* a long list scrolls in a box of its own, so Play and the player stay in reach */
+    body.long-list .live-note { display: none; }   /* Play stays on the screen */
     body.long-list #rows { max-height: 62vh; overflow-y: auto; position: relative; border-radius: 10px; }
     body.long-list #rows .row { content-visibility: auto; contain-intrinsic-size: auto 60px; }
     .trend-spans a[aria-current="true"] { background: #1DB954; color: #000; }
@@ -354,6 +358,7 @@
 <body>
   <header class="top">
     <h1>Spotiky</h1>
+    <a class="top-live" href="/live">Live</a>
     <button id="accountBtn" class="account-btn" type="button" onclick="toggleAccount()">Sign in</button>
   </header>
   <p class="subtitle" id="subtitle">Play Spotify songs from any moment: one song, or a whole list</p>
@@ -366,6 +371,7 @@
       or play the <a href="/charts">charts</a>.</p>
     <p>A playlist's link brings its first 100 songs. For a longer one, even thousands of songs, open it in the Spotify
       desktop app, press Ctrl+A then Ctrl+C, and paste here.</p>
+    <p class="live-note" data-say>Playing a show, streaming or throwing a party? <a href="/live">Open a live room</a> and your crowd sends the songs.</p>
     <p>Log into Spotify in this browser for full songs; otherwise you'll hear a preview.</p>
     <details class="formats-more">
       <summary>Link formats</summary>
@@ -374,7 +380,7 @@
         <dt>Clip</dt><dd><code>open.spotiky.com/track/ID$1:23-1:45</code></dd>
         <dt>Code</dt><dd><code>spotiky.com/夜光1:23-1:45</code></dd>
         <dt>Playlist</dt><dd><code>spotiky.com/playlist/ID1$83,夜光1:23-1:45,ID3</code></dd>
-        <dt>Spotify playlist</dt><dd><code>open.spotiky.com/playlist/ID</code> (or <code>/album/ID</code>)</dd>
+        <dt>Spotify playlist</dt><dd><code>open.spotiky.com/playlist/ID</code> (or <code>/album/ID</code>, <code>/artist/ID</code>)</dd>
       </dl>
     </details>
   </div>
@@ -455,6 +461,9 @@
   <!-- spotiky.com/account: your playlists, the codes you named and your clips (collection.js) -->
   <section id="collectionView" hidden></section>
 
+  <!-- spotiky.com/live: rooms where a crowd sends the songs (live.js) -->
+  <section id="liveView" hidden></section>
+
   <div id="sharePanel" class="share" hidden></div>
   <p class="lang-line"><label for="langPick">Language</label><select id="langPick" onchange="setLang(this.value)"></select></p>
 
@@ -475,6 +484,7 @@
       ["Paste a whole Spotify playlist or album and every song starts at its best part. Or [make one from your listening history], or play the [charts].", "Pega una playlist o un álbum entero de Spotify y cada canción empieza en su mejor parte. O [crea una con tu historial de escucha], o escucha las [listas de éxitos].", "Cole uma playlist ou um álbum inteiro do Spotify e cada música começa na melhor parte. Ou [monte uma com seu histórico de reprodução], ou ouça as [paradas].", "Collez une playlist ou un album Spotify entier et chaque titre démarre à son meilleur moment. Ou [créez-en une à partir de votre historique d’écoute], ou écoutez les [classements].", "Füge eine ganze Spotify-Playlist oder ein Album ein, und jeder Song startet an seiner besten Stelle. Oder [erstelle eine aus deinem Hörverlauf] oder hör dir die [Charts] an.", "Incolla un’intera playlist o un album di Spotify e ogni brano parte dalla sua parte migliore. Oppure [creane una dalla tua cronologia di ascolto], o ascolta le [classifiche].", "Bütün bir Spotify çalma listesini ya da albümünü yapıştır; her şarkı en iyi kısmından başlar. Ya da [dinleme geçmişinden bir liste oluştur] veya [müzik listelerini] dinle.", "Tempel satu playlist atau album Spotify dan setiap lagu mulai dari bagian terbaiknya. Atau [buat satu dari riwayat dengarmu], atau putar [tangga lagu].", "पूरी Spotify प्लेलिस्ट या एल्बम पेस्ट करें और हर गाना अपने सबसे अच्छे हिस्से से शुरू होगा। या [अपनी सुनने की हिस्ट्री से एक बनाएँ], या [चार्ट] चलाएँ।", "Spotifyのプレイリストやアルバムをまるごと貼り付けると、どの曲も聴きどころから始まります。[再生履歴から作る]ことも、[チャート]を聴くこともできます。", "Spotify 플레이리스트나 앨범을 통째로 붙여넣으면 모든 노래가 하이라이트부터 시작합니다. [내 청취 기록으로 만들기]도, [차트] 듣기도 할 수 있어요."],
       ["A playlist's link brings its first 100 songs. For a longer one, even thousands of songs, open it in the Spotify desktop app, press Ctrl+A then Ctrl+C, and paste here.", "El enlace de una playlist trae sus primeras 100 canciones. Si es más larga, incluso de miles de canciones, ábrela en la app de escritorio de Spotify, pulsa Ctrl+A y luego Ctrl+C, y pégala aquí.", "O link de uma playlist traz as primeiras 100 músicas. Se for maior, mesmo com milhares de músicas, abra no app do Spotify para computador, aperte Ctrl+A e depois Ctrl+C, e cole aqui.", "Le lien d’une playlist donne ses 100 premiers titres. Pour une playlist plus longue, même de plusieurs milliers de titres, ouvrez-la dans l’appli Spotify pour ordinateur, faites Ctrl+A puis Ctrl+C, et collez ici.", "Der Link einer Playlist bringt ihre ersten 100 Songs. Für eine längere, auch mit Tausenden Songs, öffne sie in der Spotify-Desktop-App, drücke Strg+A, dann Strg+C, und füge sie hier ein.", "Il link di una playlist porta i suoi primi 100 brani. Per una più lunga, anche con migliaia di brani, aprila nell’app desktop di Spotify, premi Ctrl+A e poi Ctrl+C, e incolla qui.", "Bir çalma listesinin bağlantısı ilk 100 şarkısını getirir. Daha uzunu için, binlerce şarkı olsa bile, listeyi Spotify masaüstü uygulamasında aç, Ctrl+A, sonra Ctrl+C'ye bas ve buraya yapıştır.", "Tautan playlist membawa 100 lagu pertamanya. Untuk yang lebih panjang, bahkan ribuan lagu, buka di aplikasi desktop Spotify, tekan Ctrl+A lalu Ctrl+C, dan tempel di sini.", "प्लेलिस्ट का लिंक उसके पहले 100 गाने लाता है। लंबी प्लेलिस्ट के लिए, चाहे हज़ारों गाने हों, उसे Spotify डेस्कटॉप ऐप में खोलें, Ctrl+A फिर Ctrl+C दबाएँ, और यहाँ पेस्ट करें।", "プレイリストのリンクで読み込めるのは最初の100曲です。もっと長いもの（数千曲でも）は、Spotifyのデスクトップアプリで開き、Ctrl+A、Ctrl+Cの順に押して、ここに貼り付けてください。", "플레이리스트 링크로는 처음 100곡을 가져옵니다. 더 긴 목록은(수천 곡이라도) Spotify 데스크톱 앱에서 열고 Ctrl+A, Ctrl+C를 차례로 누른 뒤 여기에 붙여넣으세요."],
       ["Log into Spotify in this browser for full songs; otherwise you'll hear a preview.", "Inicia sesión en Spotify en este navegador para oír las canciones completas; si no, oirás un fragmento.", "Entre no Spotify neste navegador para ouvir as músicas completas; senão, você ouvirá uma prévia.", "Connectez-vous à Spotify dans ce navigateur pour entendre les titres en entier ; sinon, vous entendrez un extrait.", "Melde dich in diesem Browser bei Spotify an, um ganze Songs zu hören; sonst hörst du nur eine Vorschau.", "Accedi a Spotify in questo browser per ascoltare i brani interi; altrimenti sentirai un’anteprima.", "Şarkıların tamamı için bu tarayıcıda Spotify'a giriş yap; yoksa bir ön dinleme duyarsın.", "Masuk ke Spotify di browser ini untuk lagu penuh; kalau tidak, kamu hanya mendengar pratinjau.", "पूरे गाने सुनने के लिए इस ब्राउज़र में Spotify में लॉग इन करें; नहीं तो सिर्फ़ प्रीव्यू सुनाई देगा।", "曲をフルで聴くには、このブラウザでSpotifyにログインしてください。ログインしていない場合はプレビューが流れます。", "전곡을 들으려면 이 브라우저에서 Spotify에 로그인하세요. 로그인하지 않으면 미리듣기가 재생됩니다."],
+      ["Playing a show, streaming or throwing a party? [Open a live room] and your crowd sends the songs.", "¿Das un concierto, haces streaming o montas una fiesta? [Abre una sala en vivo] y tu público manda las canciones.", "Vai fazer um show, uma live ou uma festa? [Abra uma sala ao vivo] e o seu público manda as músicas.", "Un concert, un stream ou une fête ? [Ouvrez une salle en direct] et votre public envoie les titres.", "Ein Auftritt, ein Stream oder eine Party? [Öffne einen Live-Raum], und dein Publikum schickt die Songs.", "Un concerto, una diretta o una festa? [Apri una stanza live] e il tuo pubblico manda i brani.", "Konser mi, yayın mı, parti mi? [Canlı oda aç], şarkıları kalabalık göndersin.", "Mau manggung, streaming, atau bikin pesta? [Buka ruang live] dan penontonmu yang mengirim lagunya.", "शो कर रहे हैं, स्ट्रीम कर रहे हैं या पार्टी दे रहे हैं? [लाइव रूम खोलें] और गाने आपकी भीड़ भेजेगी।", "ライブ、配信、パーティーに。[ライブルームを開く]と、みんなが曲を送ってくれます。", "공연, 방송, 파티를 하시나요? [라이브 룸을 열면] 사람들이 노래를 보내줍니다."],
       ["Link formats", "Formatos de enlace", "Formatos de link", "Formats de lien", "Link-Formate", "Formati dei link", "Bağlantı biçimleri", "Format tautan", "लिंक के प्रारूप", "リンクの形式", "링크 형식"],
       ["Songs", "Canciones", "Músicas", "Titres", "Songs", "Brani", "Şarkılar", "Lagu", "गाने", "曲", "노래"],
       ["Find the best parts", "Buscar las mejores partes", "Achar as melhores partes", "Trouver les meilleurs moments", "Beste Stellen finden", "Trova le parti migliori", "En iyi kısımları bul", "Cari bagian terbaik", "सबसे अच्छे हिस्से खोजें", "聴きどころを探す", "하이라이트 찾기"],
@@ -616,7 +626,7 @@
     // opens the list, with a song, a code or a playlist in it ('playlist' names that list editor,
     // one song or many)
     const view = /^\/account\/?$/i.test(location.pathname) ? 'account'
-      : /^\/@[a-z0-9._]+\/?$/i.test(location.pathname) ? 'profile' : 'playlist';
+      : /^\/@[a-z0-9._]+\/?$/i.test(location.pathname) ? 'profile' : /^\/live(\/|$)/i.test(location.pathname) ? 'live' : 'playlist';
 
     let controller = null;
     let pendingAction = null;   // runs once the Spotify player is ready
@@ -907,7 +917,9 @@
     // A page opened, songs played, a playlist saved: the Worker adds them to the day's counts
     // (POST /seen). No cookies and no IDs, and nothing at all from a browser that asks not to be tracked.
     const quiet = navigator.doNotTrack === '1' || navigator.globalPrivacyControl === true || !navigator.sendBeacon;
+    let liveKind = 'live';   // live.js says which of its pages this is: room, host or screen
     function pageKind() {
+      if (view === 'live') return liveKind;
       if (view !== 'playlist') return view;
       const p = decodeSafe(location.pathname);
       let m;
@@ -917,6 +929,7 @@
       if (/^\/charts\/trending(\/|$)/i.test(p)) return 'trending';
       if ((m = p.match(/^\/charts\/([a-z0-9-]{1,40})\/?$/))) return 'chart:' + m[1];
       if (/^\/album\//i.test(p)) return 'album';
+      if (/^\/artist\//i.test(p)) return 'artist';
       if (/^\/playlist\/[a-zA-Z0-9]{22}\/?$/.test(p)) return 'spotify';
       if (listLink) return 'saved';
       const n = currentItems().length;
@@ -1046,6 +1059,14 @@
       }
     }
 
+    // Asked to start later than a preview lasts, Spotify's player sits at the preview's end without a
+    // sound. The preview from its beginning beats silence.
+    function playFromTop(c) {
+      c.late = true;
+      controller.loadEntity(c.uri, false, 0);
+      setTimeout(() => { if (clip === c) controller.play(); }, 900);
+    }
+
     function onPreview(c, pos) {
       if (c.playlist) {           // playlists ask the listener to log in instead
         c.done = true;
@@ -1054,7 +1075,7 @@
         stopPlaylist();
         document.getElementById('loginPrompt').hidden = false;
         setStatus('Log in to Spotify to play this playlist');
-      } else if (c.end != null) {
+      } else if (c.end != null || c.late) {
         setStatus('Spotify is only playing a preview. Log in to Spotify in this browser to hear the exact clip.');
       } else {
         setStatus(tr('Playing from {0}', formatTime(pos / 1000)));
@@ -1081,12 +1102,15 @@
         return;
       }
 
+      // Spotify's first word of a song can come before it knows the length, and that's what tells a preview
+      if (playing && !dur && !c.started && t - (c.firstAt = c.firstAt || t) < 3000) return;
       if (playing && !c.started) {
         c.started = true;
         noteListen(c, dur);
         if (looksLikePreview(dur, c.start)) {   // logged out: only a short preview plays
           c.preview = true;
           sawWall();
+          if (!c.playlist && c.start * 1000 >= dur) playFromTop(c);
         } else {
           sawPlay(c.id);
           if (c.playlist) {
@@ -1303,11 +1327,11 @@
       if (!s) return null;
       const link = parsePlaylistLink(s);   // a playlist's short link: its songs come in once it's looked up
       if (link) return { list: link.id, label: link.label, id: null, start: 0, end: null };
-      const sp = spotifyListIn(s);         // a Spotify playlist or album: its songs come in the same way
+      const sp = spotifyListIn(s);         // a Spotify playlist, album or artist: its songs come in the same way
       if (sp) return { list: `sp-${sp.type}-${sp.id}`, label: '', spotify: sp, id: null, start: 0, end: null };
       if (/\/playlist\/|^spotify:playlist:/i.test(s)) return { error: 'Paste a Spotiky playlist link to add its songs' };   // typed out by hand
       if (/\/(?:artist|episode|show)\/|^spotify:(?:artist|episode|show):/i.test(s)) {
-        return { error: 'Songs, playlists and albums work here' };
+        return { error: 'Songs, playlists, albums and artists work here' };
       }
       const coded = parseCodeText(s);
       if (coded) {
@@ -2534,6 +2558,7 @@
     // or a guess. Only songs without times get one, three at a time, and times typed by hand win.
     const BEST_WAIT_MS = 8000;   // Play waits this long for best parts still being found
     const hookCache = new Map();
+    let roomQuery = '';   // live.js: "&room=…", so a crowd on one Wi-Fi isn't held up by the hourly limit
     let bestRun = null;
 
     function hookFor(id) {
@@ -2542,7 +2567,7 @@
           const known = await songFacts(id);   // it may have come with the list's names
           if (known && known.hook && Number.isFinite(known.hook.start) && known.hook.end > known.hook.start) return known.hook;
           for (let attempt = 0; attempt < 3; attempt++) {
-            const { ok, status, data } = await getWorker('/hook?id=' + id);
+            const { ok, status, data } = await getWorker('/hook?id=' + id + roomQuery);
             if (ok && Number.isFinite(data.start) && Number.isFinite(data.end) && data.end > data.start) return data;
             if (status === 429) return { tooMany: true };
             if (status !== 503 || attempt === 2) return null;
@@ -2675,15 +2700,16 @@
         return a;
       };
       if (src.kind === 'spotify') {
-        const what = src.type === 'album' ? 'album' : 'playlist';
+        const what = src.type === 'album' || src.type === 'artist' ? src.type : 'playlist';
         const open = link('Open on Spotify', `https://open.spotify.com/${what}/${src.id}`, true);
         if (src.loading) return box.append(el('p', null, `Opening the Spotify ${what}…`));
         if (src.error) return box.append(el('h2', null, `This Spotify ${what}`), el('p', null, src.error), open);
         const n = src.tracks.length, songs = `${n} ${n === 1 ? 'song' : 'songs'}`;
-        const about = `${what === 'album' ? 'An album' : 'A playlist'}${src.by ? ' by ' + src.by : ''} with ${songs}.`;
-        box.append(el('h2', null, src.name || `A Spotify ${what}`),
-          el('p', null, `${about} Each starts at its best part; change any times you like.` + (n >= 100 ? ' Spotify shows the first 100.' : '')),
-          open);
+        const about = what === 'artist' ? `Their top ${songs}, each from its best part: about ${Math.max(1, Math.round(n * 22 / 60))} minutes in all.`
+          : `${what === 'album' ? 'An album' : 'A playlist'}${src.by ? ' by ' + src.by : ''} with ${songs}. Each starts at its best part; change any times you like.`;
+        const links = el('p', 'chart-more');
+        links.append(open, link(what === 'artist' ? 'Let fans pick from these songs' : 'Open a live room with these songs', `/live?${what}=${src.id}`));
+        box.append(el('h2', null, src.name || `A Spotify ${what}`), el('p', null, about + (n >= 100 ? ' Spotify shows the first 100.' : '')), links);
       } else if (src.kind === 'chart') {
         const c = src.chart;
         box.append(el('h2', null, c.title));
@@ -2907,8 +2933,8 @@
     // open.spotify.com/playlist/ID with f→k is open.spotiky.com/playlist/ID; albums work the same way
     function spotifyListIn(text) {
       const s = String(text || '').trim();
-      const m = s.match(/^(?:https?:\/\/)?(?:open\.)?spoti(?:fy|ky)\.com\/(?:intl-[a-z-]+\/)?(?:embed\/)?(playlist|album)\/([A-Za-z0-9]{22})(?:[/?#].*)?$/i)
-        || s.match(/^spotify:(playlist|album):([A-Za-z0-9]{22})$/i);
+      const m = s.match(/^(?:https?:\/\/)?(?:open\.)?spoti(?:fy|ky)\.com\/(?:intl-[a-z-]+\/)?(?:embed\/)?(playlist|album|artist)\/([A-Za-z0-9]{22})(?:[/?#].*)?$/i)
+        || s.match(/^spotify:(playlist|album|artist):([A-Za-z0-9]{22})$/i);
       return m ? { type: m[1].toLowerCase(), id: m[2] } : null;
     }
 
@@ -4026,6 +4052,21 @@
       });
     }
 
+    // spotiky.com/live, /live/<code> and /live/<code>/screen, drawn by live.js. It has players of its
+    // own (see startPlayer), so the list's one isn't made here.
+    const LIVE_JS = '/live.js?v=1';
+    function initLiveView() {
+      document.getElementById('playlistView').hidden = true;
+      document.getElementById('editorHint').hidden = true;
+      document.getElementById('subtitle').hidden = true;
+      const box = document.getElementById('liveView');
+      box.hidden = false;
+      const s = document.createElement('script');
+      s.src = LIVE_JS;
+      s.onerror = () => { box.textContent = "Couldn't load this page. Check your connection and reload."; };
+      document.head.append(s);
+    }
+
     // spotiky.com/@name: someone's profile, drawn by collection.js
     const profileHandle = () => decodeSafe(location.pathname).replace(/^\/@/, '').replace(/\/+$/, '');
     function initProfileView() {
@@ -4186,6 +4227,11 @@
     }
 
     function startPlayer(IFrameAPI) {
+      if (view === 'live') {   // live.js makes the players it needs
+        window.spotifyIframeApi = IFrameAPI;
+        document.dispatchEvent(new Event('spotify-api'));
+        return;
+      }
       const element = document.getElementById('embed');
       IFrameAPI.createController(element, {
         width: '100%',
@@ -4220,8 +4266,8 @@
       if (trend) return openTrending(trend[1] ? `${trend[1]}:${trend[2]}`.toLowerCase() : 'all', (trend[3] || '').toLowerCase());
       const chart = path.match(/^\/charts\/([a-z0-9-]{1,80})\/?$/);
       if (chart) return openChart(chart[1]);
-      const album = path.match(/^\/album\/([a-zA-Z0-9]{22})\/?$/);
-      if (album) return openSpotifyList('album', album[1], location.hash === '#play');
+      const album = path.match(/^\/(album|artist)\/([a-zA-Z0-9]{22})\/?$/);
+      if (album) return openSpotifyList(album[1], album[2], location.hash === '#play');
       if (/^\/playlist(\/|$)/i.test(location.pathname)) return initPlaylistView();
       const song = songFromUrl();
       if (song) return openSong(song);
@@ -4230,6 +4276,7 @@
 
     if (view === 'account') initAccountView();
     else if (view === 'profile') initProfileView();
+    else if (view === 'live') initLiveView();
     else initEditor();
     setTimeout(() => tell('view', { r: cameFrom() }), 1500);   // once the page knows what it's showing
 

@@ -2,15 +2,16 @@
 
 The site is `index.html` (with `404.html` an exact copy, so every address like `/夜光` or
 `/playlist/5mh夜歌` gets the same page) plus `collection.js`, which the page loads for
-`spotiky.com/account` and for the label editor. The Cloudflare Worker is `preview-worker.js`,
+`spotiky.com/account` and for the label editor, and `live.js`, for the live rooms at
+`spotiky.com/live`. The Cloudflare Worker is `preview-worker.js`,
 deployed with `wrangler.jsonc`. Everything in `dev/` is for building and testing them.
 
 ## After changing the page
 
     cp index.html 404.html
 
-When `collection.js` changes, bump `COLLECTION_JS = '/collection.js?v=…'` in `index.html` so
-browsers don't keep the old copy.
+When `collection.js` or `live.js` changes, bump `COLLECTION_JS = '/collection.js?v=…'` or
+`LIVE_JS = '/live.js?v=…'` in `index.html` so browsers don't keep the old copy.
 
 ## After changing the Worker
 
@@ -29,7 +30,7 @@ Worker (Node 22+, no installs; a stand-in D1 database runs the real SQL). The te
 of the template, without the `/audio` route:
 
     python3 -I dev/codedata/build_worker.py dev/tests/worker/worker.mjs
-    cd dev/tests/worker && for t in test test_ids test_share test_accounts test_collection test_previews test_profiles test_spotify test_spotify_proof test_hooks test_genres test_party test_trending test_search; do node $t.mjs; done
+    cd dev/tests/worker && for t in test test_ids test_share test_accounts test_collection test_previews test_profiles test_spotify test_spotify_proof test_hooks test_genres test_party test_trending test_search test_live; do node $t.mjs; done
 
 Browser (Playwright and Chrome):
 
@@ -41,10 +42,13 @@ Browser (Playwright and Chrome):
     NODE_PATH=$(npm root -g) node e2e_profile.mjs ../.. [screenshot-folder]
     NODE_PATH=$(npm root -g) node e2e_bestparts.mjs ../.. [screenshot-folder]
     NODE_PATH=$(npm root -g) node e2e_party.mjs ../.. [screenshot-folder]
+    NODE_PATH=$(npm root -g) node e2e_live.mjs ../.. [screenshot-folder] [archivo.woff2]
     NODE_PATH=$(npm root -g) node e2e_autostart.js ../../index.html
 
-`e2e_collection.mjs`, `e2e_profile.mjs`, `e2e_bestparts.mjs` and `e2e_party.mjs` run the page against the real
-Worker code, so they need the `worker.mjs` build above.
+`e2e_collection.mjs`, `e2e_profile.mjs`, `e2e_bestparts.mjs`, `e2e_party.mjs` and `e2e_live.mjs` run the page
+against the real Worker code, so they need the `worker.mjs` build above. `e2e_live.mjs` can measure the
+posters with their own typeface when it's given the file (`archivo-latin-wdth-normal.woff2` from the npm package
+`@fontsource-variable/archivo`).
 
 ## Best parts
 
@@ -70,6 +74,51 @@ kept in `clip_votes` as the list `pick:<who>`, where who is the account when sig
 otherwise the scrambled key the rate limits use. Picks count with saved playlists' clips, so two
 listeners near the same spot make it the song's best part for everyone, and one pick beats a guess.
 Rows say where a best part came from: "picked by 3 listeners", "the chorus", or "best guess".
+
+## Live rooms
+
+`spotiky.com/live`: someone opens a room, a crowd sends songs to it, each with the part they want to
+hear, and the host plays them. It's made for an artist picking an encore or a setlist with their fans, a
+streamer whose viewers send songs, someone looking for new music, and parties. All of it is `live.js`
+and the "Live rooms" part of the Worker (`POST /live/open`, `GET /live/room`, `POST /live/send`,
+`POST /live/host`; tables `rooms`, `room_songs`, `room_sends`, `room_blocks`).
+
+- **A room** takes any song on Spotify, or only the songs of one artist (their ten most played), album or
+  playlist. What most people ask for comes first, set to the part most of them picked. Parts people pick
+  by hand also count toward the song's best part everywhere (`clip_votes`).
+- **The host** is whoever has the room's key. The key is made once, kept in the browser that opened the
+  room (`localStorage`, `spotiky-rooms`), and only its hash is in the database. The host link
+  (`/live/CODE#host=KEY`) hands it to another device; the part after `#` never reaches a server.
+- **The sound** comes from two of Spotify's players side by side: one has the song that's on, the other
+  has the next one loaded, so it starts in about a second. Or it comes from somewhere else (a band, DJ
+  software, the host's own files), and then the page keeps the list, the times and the screen. That's how
+  a show or a stream should use it: Spotify's terms are for personal listening only, and Twitch wants
+  music the streamer has the rights to.
+- **Not logged into Spotify**: its player has a preview of up to 30 seconds. Asked to start later than
+  that, it sits silent at the preview's end while saying it plays (seen December 2026), so `live.js`
+  loads previews from 0. `index.html` does the same for a single song (`playFromTop`).
+- **The screen** (`/live/CODE/screen`) sets each title as a poster: lines broken so that each fills the
+  width, by way of the width axis of the typeface (Archivo, 62% to 125%). `?obs` is a card on a clear
+  background for OBS, `?dark` is on black for LED walls. QR codes are made in `live.js`; a room's link is
+  written in capitals in them, which takes fewer squares, and the address works either way.
+- **Twitch**: the host's page reads the channel's public chat the way any viewer's browser does, without
+  a sign-in (`wss://irc-ws.chat.twitch.tv`). `!song name 1:12` or `!sr` puts a song in line; W and L count
+  as votes on the song that's on. Nothing is ever written to the chat.
+- **What it costs**: every change adds 1 to the room's `rev` and the room's answer is kept with it, so a
+  page asking for news (the host and the screen, every 4 seconds) reads one row, and so does each person
+  who opens the room. Phones ask only when they open the page, send something or come back to it.
+  Someone who opens a room, finds a song and sends it is about a dozen requests and 25 rows written, so
+  Cloudflare's free plan (100,000 of each a day) holds around 4,000 people a day. Before a big show, move
+  to Workers Paid ($5 a month: 10 million requests and 50 million rows written).
+- **Limits**: 1 to 20 songs in line a person (told apart by a random text their browser makes), 500 songs in
+  line, and by address: 900 asks and 240 new songs an hour in a room, 10 rooms an hour. A room nobody has
+  opened for 60 days is deleted with everything in it, a few at a time when new ones are opened.
+
+`/live`, the crowd's page and the screen are in the site's languages (`LIVE_WORDS` in `live.js`); the
+host's controls are in English for now.
+
+`spotiky.com/artist/ID` (or `open.spotiky.com/artist/ID`) opens an artist's ten most played songs, each at
+its best part, the way `/album/ID` and `/playlist/ID` do, with a link that opens a room with them.
 
 ## Search by name
 

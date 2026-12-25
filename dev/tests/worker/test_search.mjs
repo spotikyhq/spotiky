@@ -11,6 +11,8 @@ const track = (n, name, artists, ms) => ({ id: tid(n), name, artists: artists.ma
   album: { images: [{ url: cover(n, 'big'), width: 640, height: 640 }, { url: cover(n, 'mid'), width: 300, height: 300 }, { url: cover(n, 'small'), width: 64, height: 64 }] } });
 const CATALOG = [track(1, 'Blinding Lights', ['The Weeknd'], 200040), track(2, 'Blinding Lights - Remix', ['The Weeknd', 'ROSALÍA'], 201400),
   track(3, '夜に駆ける', ['YOASOBI'], 261000), track(4, 'Dreams', ['Fleetwood Mac'], 257800)];
+const ARTISTS = [{ id: tid(90), name: 'The Weeknd', images: [{ url: cover(90, 'mid'), width: 320, height: 320 }, { url: cover(90, 'small'), width: 160, height: 160 }, { url: 'https://evil.example/x.png', width: 640 }] },
+  { id: tid(91), name: 'The Weeknd Tribute Band', images: [] }, { id: 'nope', name: 'The Weeknd?' }];
 const APPLE = {   // what the iTunes Store finds
   'dreams': [['Dreams', 'Fleetwood Mac', 257800], ['Dreams', 'The Cranberries', 272000], ['Dreams (2004 Remaster)', 'Fleetwood Mac', 258000]],
   'blinding lights': [['Blinding Lights', 'The Weeknd', 200040]],
@@ -38,6 +40,7 @@ globalThis.fetch = async (input, init = {}) => {
     if (svc.searchStatus !== 200) return new Response('{}', { status: svc.searchStatus });
     if (p.get('market') === 'CN') return new Response('{"error":{"status":400,"message":"Invalid market code"}}', { status: 400 });
     const q = p.get('q').toLowerCase();
+    if (p.get('type') === 'artist') return Response.json({ artists: { items: ARTISTS.filter(a => a.name.toLowerCase().includes(q)) } });
     const items = CATALOG.filter(t => `${t.name} ${t.artists.map(a => a.name).join(' ')}`.toLowerCase().includes(q));
     return Response.json({ tracks: { items: [...items, { id: 'not an id', name: 'Broken' }].slice(0, Number(p.get('limit'))) } });
   }
@@ -145,6 +148,19 @@ check((await post('/search', { q: 'x', songs: read }, env5))[0] === 400 && (awai
 const [st3, d3] = await post('/search', { q: 'lights out', country: 'nowhere', songs: [null, { title: 'Lights Out' }, ...Array.from({ length: 25 }, () => ({ title: 'Never matched', artist: 'Nobody' })), ...read] }, env5);
 check(st === 200 && d.songs.length === 0 && st3 === 200 && d3.songs.length === 0, 'junk is passed over, and twenty songs at most are looked at');
 svc.appleStatus = 200;
+
+console.log('### Artists');
+const artist = async (env, q) => { const r = await worker.fetch(new Request('https://w.dev/search?what=artist&q=' + encodeURIComponent(q), { headers: { 'CF-Connecting-IP': '7.7.7.7' } }), env, { waitUntil() {}, passThroughOnException() {} }); return [r.status, await r.json()]; };
+const env6 = await newEnv({ SPOTIFY_SEARCH_ID: CLIENT, SPOTIFY_SEARCH_SECRET: SECRET });
+await find(env6, 'the weeknd');
+const asks = calls.search.length;
+[st, d] = await artist(env6, 'The Weeknd');
+check(st === 200 && d.artists.map(a => a.name).join() === 'The Weeknd,The Weeknd Tribute Band' && d.artists[0].id === tid(90) && d.artists[0].image === cover(90, 'mid') && d.artists[0].thumb === cover(90, 'small') && d.artists[1].image === null && !d.songs,
+  'an artist by name, with their ID and photo: ' + d.artists.map(a => a.name).join(' / '));
+await artist(env6, 'the weeknd');
+check(calls.search.length === asks + 1, 'kept apart from songs of the same words, and asked for once');
+[st, d] = await artist(await newEnv(), 'the weeknd');
+check(st === 503 && /artist's Spotify link/.test(d.error) && !d.ask, `without Spotify's search: "${d.error}"`);
 
 console.log('### Limits');
 const env4 = await newEnv();

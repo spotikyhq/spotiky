@@ -10,8 +10,8 @@
 //   POST /claim               the same, plus { zh: {code, chars, why}, eg: {code, why}, em: {code, why} } -> saves them
 // Best parts: where to start a song when nobody has picked a clip
 //   GET  /hook?id=TRACK_ID    { id, start, end, from: "people" | "lyrics" | "guess", sure, people }
-//   GET  /spotify/list?id=ID&type=playlist|album   a public Spotify playlist's or album's songs (the
-//                             first 100): { type, id, name, by, image, tracks: [{ id, title, artist, duration }] }
+//   GET  /spotify/list?id=ID&type=playlist|album|artist   a public Spotify playlist's or album's songs (the
+//                             first 100), or an artist's top ten: { type, id, name, by, image, tracks: [{ id, title, artist, duration }] }
 //   GET  /genre?genre=k-pop&country=us   today's iTunes Store chart for a genre in a country, as Spotify
 //                             songs: { from, genre, country, name, items: [{ rank, id, title, artist }],
 //                             missing: [{ rank, title, artist }] (not found on Spotify), total, built }
@@ -31,6 +31,11 @@
 //                             title, artist, listeners, was }], compared, periods, earlier, later, kinds, countries }
 //   POST /seen                counts what gets used (a page opened, songs played, a playlist saved), never who
 //   GET  /stats?days=14       those counts, by day, kind of page, country and where visitors came from
+// Live rooms: spotiky.com/live/<code>, where a crowd sends songs and a host plays them (see "Live rooms")
+//   POST /live/open           { title, from: "any" | "list", list: { type, id }, per } → { code, key, room }
+//   GET  /live/room?code=k7m2&rev=12   the room, or { same: true } when nothing changed since rev 12
+//   POST /live/send           { code, me, track, start, end, picked, name }: someone asks for a song, at the part they want
+//   POST /live/host           { code, key, do, … }: the host plays, keeps, pins or removes songs, and runs the room
 // Playlists
 //   GET  /playlist?id=5mh     a saved playlist: { id, items, labels, mine }
 //   POST /playlist/suggest    { items } -> an ID and a set of four labels for the playlist
@@ -740,6 +745,10 @@ const ROUTES = {
   "GET /search": search,
   "POST /search": searchFromBrowser,
   "GET /stats": stats,
+  "POST /live/open": liveOpen,
+  "GET /live/room": liveRoom,
+  "POST /live/send": liveSend,
+  "POST /live/host": liveHost,
   "GET /playlist": getPlaylist,
   "POST /playlist/suggest": suggestPlaylist,
   "POST /playlist/save": savePlaylist,
@@ -872,6 +881,23 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS play_marks (mark TEXT PRIMARY KEY, day TEXT NOT NULL)`,
   // What a search by name found, kept a day for a query and country (GET /search)
   `CREATE TABLE IF NOT EXISTS searches (q TEXT PRIMARY KEY, items TEXT NOT NULL, via TEXT, at INTEGER NOT NULL)`,
+  // Live rooms: "key" is the hash of the host's key, "now" what's on (JSON), "rev" goes up with every change,
+  // and "reply" is the room as its pages get it, worked out once for each rev
+  `CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, key TEXT NOT NULL, title TEXT NOT NULL, opts TEXT NOT NULL,
+     open INTEGER NOT NULL DEFAULT 1, now TEXT, rev INTEGER NOT NULL DEFAULT 1, made INTEGER NOT NULL, seen INTEGER NOT NULL,
+     reply TEXT, reply_rev INTEGER)`,
+  `CREATE INDEX IF NOT EXISTS rooms_by_seen ON rooms (seen)`,
+  // A room's songs. state: offer (on the host's list, nobody asked yet), waiting, played or passed (the host
+  // took it off). fans, names, start, "end" and parts are worked out from room_sends when a song is sent.
+  `CREATE TABLE IF NOT EXISTS room_songs (room TEXT NOT NULL, track TEXT NOT NULL, title TEXT NOT NULL, artist TEXT, image TEXT,
+     duration INTEGER, state TEXT NOT NULL, fans INTEGER NOT NULL DEFAULT 0, names TEXT, start INTEGER, "end" INTEGER, parts TEXT,
+     kept INTEGER NOT NULL DEFAULT 0, pin INTEGER, place INTEGER, at INTEGER NOT NULL, played INTEGER, yes INTEGER, no INTEGER,
+     PRIMARY KEY (room, track))`,
+  // Who asked for what: "who" is a scrambled random text from their browser, "picked" says they chose the part themselves
+  `CREATE TABLE IF NOT EXISTS room_sends (room TEXT NOT NULL, track TEXT NOT NULL, who TEXT NOT NULL, name TEXT, start INTEGER NOT NULL,
+     "end" INTEGER NOT NULL, picked INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY (room, track, who))`,
+  `CREATE INDEX IF NOT EXISTS room_sends_by_who ON room_sends (room, who)`,
+  `CREATE TABLE IF NOT EXISTS room_blocks (room TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (room, who))`,
 ];
 
 // Columns added to tables after they were first made. Each runs once; one already there is skipped.
@@ -2714,7 +2740,7 @@ async function getHook({ url, request, env }) {
   const pick = found => people && found.source === "guess" ? people : found;
   const kept = await db.prepare("SELECT * FROM hooks WHERE track = ?").bind(id).first();
   if (kept && Date.now() - kept.checked < hookKeep(kept.source)) return json(hookReply(id, pick(kept)), 200, HOOK_CACHE);
-  if (!(await allow(db, "hook:" + (await ipKey(request, env)), HOOKS_PER_HOUR, HOUR))) {
+  if (!(await allow(db, "hook:" + (await ipKey(request, env)), HOOKS_PER_HOUR, HOUR)) && !(await allowRoom(db, "hook", url))) {
     if (kept) return json(hookReply(id, pick(kept)), 200, HOOK_CACHE);
     return json({ error: "Too many songs looked up from here. Try again in a while." }, 429);
   }
@@ -3042,23 +3068,26 @@ async function voteClips(db, list, items, who, auto) {
   await db.batch(writes);
 }
 
-// ---- Spotify playlists and albums -----------------------------------------------------------------
-// GET /spotify/list?id=ID&type=playlist|album: a public playlist's or album's songs, read from
-// Spotify's embed page (the Web API no longer shows other people's playlists to apps like this
-// one). The embed page lists the first 100 songs.
+// ---- Spotify playlists, albums and artists --------------------------------------------------------
+// GET /spotify/list?id=ID&type=playlist|album|artist: a public playlist's or album's songs, or an
+// artist's top ten, read from Spotify's embed page (the Web API no longer shows other people's
+// playlists to apps like this one). The embed page lists a playlist's first 100 songs.
+const LIST_TYPES = new Set(["playlist", "album", "artist"]);
 async function spotifyList({ url, request, env }) {
-  const type = url.searchParams.get("type") === "album" ? "album" : "playlist";
+  const asked = url.searchParams.get("type"), type = LIST_TYPES.has(asked) ? asked : "playlist";
   const id = String(url.searchParams.get("id") || "");
   if (!ID_RE.test(id)) return json({ error: `That isn't a Spotify ${type}` }, 400);
   if (env.DB && !(await allow(env.DB, "list:" + (await ipKey(request, env)), 120, HOUR))) {
     return json({ error: "Too many playlists opened from here. Try again in a while." }, 429);
   }
   const entity = await embedEntity(type, id);
-  if (!entity) return json({ error: type === "album" ? "Spotify doesn't show this album" : "Spotify doesn't show this playlist. Is it public?" }, 404);
+  if (!entity) return json({ error: noList(type) }, 404);
   return json(spotifyListReply(type, id, entity), 200, { "Cache-Control": "public, max-age=600" });
 }
 
-// The playlist or album on its embed page: Spotify's own data for the page, with its track list
+const noList = type => `Spotify doesn't show this ${type}` + (type === "playlist" ? ". Is it public?" : "");
+
+// The playlist, album or artist on its embed page: Spotify's own data for the page, with its track list
 async function embedEntity(type, id) {
   let res;
   try {
@@ -3091,7 +3120,7 @@ function spotifyListReply(type, id, e) {
     });
     if (tracks.length >= 100) break;
   }
-  return { type, id, name: String(e.name || e.title || "").slice(0, 200), by: String(e.subtitle || "").slice(0, 200), image: listCover(e), tracks };
+  return { type, id, name: String(e.name || e.title || "").slice(0, 200), by: type === "artist" ? "" : String(e.subtitle || "").slice(0, 200), image: listCover(e), tracks };   // an artist's subtitle is "Top tracks"
 }
 
 // The cover: the playlist's own art, else the first Spotify image the page data has
@@ -3543,6 +3572,8 @@ async function keepSong(db, id, song) {
 
 // ---- Search: a song by its name -------------------------------------------------------------------
 // GET /search?q=blinding lights → { songs: [{ id, title, artist, image, thumb, duration }], via }
+// GET /search?what=artist&q=…   → { artists: [{ id, name, image, thumb }] }, from Spotify only (Apple's
+// artists have no Spotify ID): someone opening a live room with their own songs types their name.
 // Up to 8 songs. Spotify's own search when the search app is set up and answering, with the
 // visitor's country as the market, so what's found plays there. Otherwise Apple's (iTunes Search,
 // no key), each song matched to its Spotify ID the way the genre charts' songs are; those come
@@ -3565,34 +3596,36 @@ async function search({ url, request, env, ctx }) {
   if ([...q].length > 80) return json({ error: "That's too long to search for. Try just the song's name." }, 400);
   const cc = String((request.cf && request.cf.country) || request.headers.get("CF-IPCountry") || "").toLowerCase();
   const country = /^[a-z]{2}$/.test(cc) && cc !== "xx" ? cc : "us";
-  const key = `${country}|${q.toLowerCase()}`;
+  const what = url.searchParams.get("what") === "artist" ? "artist" : "track";
+  const key = `${what === "artist" ? "artist:" : ""}${country}|${q.toLowerCase()}`;
   const kept = await db.prepare("SELECT items, via, at FROM searches WHERE q = ?").bind(key).first();
   const old = (() => { try { const a = JSON.parse(kept.items); return Array.isArray(a) ? a : null; } catch (err) { return null; } })();
-  const answer = (songs, via) => json({ songs, via }, 200, { "Cache-Control": "public, max-age=300" });
+  const answer = (songs, via) => json({ [what === "artist" ? "artists" : "songs"]: songs, via }, 200, { "Cache-Control": "public, max-age=300" });
   if (old && Date.now() - kept.at < (kept.via === "spotify" ? SEARCH_KEEP : SEARCH_KEEP_APPLE)) return answer(old, kept.via);
-  if (!(await allow(db, "search:" + (await ipKey(request, env)), SEARCH_PER_HOUR, HOUR))) {
+  if (!(await allow(db, "search:" + (await ipKey(request, env)), SEARCH_PER_HOUR, HOUR)) && !(await allowRoom(db, "search", url))) {
     return json({ error: "Too many searches from here. Paste the song's Spotify link instead, or try again in a while." }, 429);
   }
   let songs = null, via = "spotify";
   const app = searchApp(env);
   if (app && !searchPaused(env)) {
     try {
-      songs = await spotifyFind(env, q, country);
+      songs = await spotifyFind(env, q, country, what);
     } catch (err) {
       if (!(err instanceof SearchStop)) throw err;
       searchPause = { app: `${app.id}:${app.secret}`, until: Date.now() + (err.state === "busy" ? 30000 : 5 * 60000) };
       await noteSearch(db, err.state).catch(() => {});
     }
   }
-  if (!songs) { songs = await appleFind(env, q, country); via = "apple"; }
+  if (!songs && what === "track") { songs = await appleFind(env, q, country); via = "apple"; }
   if (!songs) {
     if (old) return answer(old, kept.via);   // an old answer beats none
+    if (what === "artist") return json({ error: "Search isn't answering right now. Paste the artist's Spotify link instead." }, 503);
     // Apple didn't answer here either: the visitor's browser can ask it (POST /search)
     return json({ error: "Search isn't answering right now. Paste the song's Spotify link instead.", ask: "apple", country }, 503);
   }
   const writes = [db.prepare(`INSERT INTO searches (q, items, via, at) VALUES (?, ?, ?, ?)
     ON CONFLICT (q) DO UPDATE SET items = excluded.items, via = excluded.via, at = excluded.at`).bind(key, JSON.stringify(songs), via, Date.now())];
-  if (via === "spotify") for (const song of songs) writes.push(songWrite(db, song.id, song));   // so GET /songs knows them
+  if (via === "spotify" && what === "track") for (const song of songs) writes.push(songWrite(db, song.id, song));   // so GET /songs knows them
   if (Math.random() < 0.02) writes.push(db.prepare("DELETE FROM searches WHERE at < ?").bind(Date.now() - 2 * SEARCH_KEEP));
   const keep = db.batch(writes).catch(err => console.log(`search: couldn't keep the answer for "${q}": ${err}`));
   if (ctx && ctx.waitUntil) ctx.waitUntil(keep); else await keep;
@@ -3619,11 +3652,11 @@ async function searchFromBrowser({ body, request, env }) {
 
 // Spotify's search, as the songs it found. A token that ran out early is asked for again, a
 // country Spotify isn't in is searched without a market, and a 502 or 503 is tried once more.
-async function spotifyFind(env, q, country) {
+async function spotifyFind(env, q, country, what = "track") {
   let market = country.toUpperCase();
   for (let attempt = 0; attempt < 3; attempt++) {
     const token = await spotifyAccess(env);
-    const ask = () => fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: "track", limit: String(SEARCH_SONGS), ...(market ? { market } : {}) })}`,
+    const ask = () => fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: what, limit: String(SEARCH_SONGS), ...(market ? { market } : {}) })}`,
       { headers: { "Authorization": `Bearer ${token}` } });
     let res = await ask();
     if (res.status >= 500) {
@@ -3635,13 +3668,16 @@ async function spotifyFind(env, q, country) {
     if (res.status === 429) throw new SearchStop("busy");
     if (!res.ok) throw new SearchStop(`refused ${res.status}`);
     const data = await res.json().catch(() => null);
-    const tracks = (data && data.tracks && Array.isArray(data.tracks.items)) ? data.tracks.items : [];
+    const list = data && data[what === "artist" ? "artists" : "tracks"];
+    const found = list && Array.isArray(list.items) ? list.items : [];
     const had = new Set();
-    return tracks.filter(t => t && ID_RE.test(t.id || "") && t.name && !had.has(t.id) && had.add(t.id)).map(t => {
-      const covers = ((t.album && Array.isArray(t.album.images)) ? t.album.images : [])
+    return found.filter(t => t && ID_RE.test(t.id || "") && t.name && !had.has(t.id) && had.add(t.id)).map(t => {
+      const pictures = what === "artist" ? t.images : t.album && t.album.images;
+      const covers = (Array.isArray(pictures) ? pictures : [])
         .filter(i => i && /^https:\/\/[a-z0-9.-]+\.(?:scdn\.co|spotifycdn\.com)\//.test(i.url || ""))
         .sort((a, b) => (a.width || 0) - (b.width || 0));
       const image = (covers.find(i => (i.width || 0) >= 300) || covers[covers.length - 1] || {}).url || null;
+      if (what === "artist") return { id: t.id, name: String(t.name).slice(0, 200), image, thumb: (covers[0] || {}).url || image };
       return {
         id: t.id,
         title: String(t.name).slice(0, 200),
@@ -3726,7 +3762,7 @@ function appleOrder(found, q) {
 const SEEN_PER_HOUR = 240;
 const KIND_RE = /^[a-z]{2,12}(?::[\p{L}\p{N}][\p{L}\p{N} &'+.\-]{0,39})?$/u;
 const REF_RE = /^[a-z0-9][a-z0-9.\-]{0,59}$/;
-const DID = new Set(["save", "copy", "share", "shuffle", "repeat", "length", "long", "wall", "best", "search", "pick"]);
+const DID = new Set(["save", "copy", "share", "shuffle", "repeat", "length", "long", "wall", "best", "search", "pick", "room", "send", "chat"]);
 
 async function seen({ body, request, env }) {
   const no = (status = 200) => json({ ok: false }, status);
@@ -3798,6 +3834,9 @@ async function stats({ url, env }) {
 // each other, and that's the song's best part for everyone. Signed in, the pick is the account's;
 // otherwise it goes by where the request comes from (the same scrambled key the rate limits use).
 const PICKS_PER_HOUR = 40;
+const pickWrite = (db, who, track, start, end) => db.prepare(`INSERT INTO clip_votes (list, track, start, "end", who, auto, at) VALUES (?, ?, ?, ?, ?, 0, ?)
+  ON CONFLICT (list, track) DO UPDATE SET start = excluded.start, "end" = excluded."end", who = excluded.who, auto = 0, at = excluded.at`)
+  .bind("pick:" + who, track, start, end, who, Date.now());
 
 async function pick({ body, request, env }) {
   if (!env.DB) return notSetUp();
@@ -3811,12 +3850,384 @@ async function pick({ body, request, env }) {
   const ip = await ipKey(request, env);
   if (!(await allow(db, "pick:" + ip, PICKS_PER_HOUR, HOUR))) return json({ error: "Too many picks from here. Try again in a while." }, 429);
   const who = (await signedIn(request, env)) || "ip:" + ip;
-  await db.prepare(`INSERT INTO clip_votes (list, track, start, "end", who, auto, at) VALUES (?, ?, ?, ?, ?, 0, ?)
-    ON CONFLICT (list, track) DO UPDATE SET start = excluded.start, "end" = excluded."end", who = excluded.who, auto = 0, at = excluded.at`)
-    .bind("pick:" + who, track, start, end == null ? start + HOOK_LEN : end, who, Date.now()).run();
+  await pickWrite(db, who, track, start, end == null ? start + HOOK_LEN : end).run();
   const best = await peopleHook(db, track);
   const with_ = best && Math.abs(best.start - start) <= HOOK_NEAR;   // this pick is in the biggest group
   return json({ ok: true, people: with_ ? best.people : 1, best: best ? hookReply(track, best) : null });
+}
+
+// ---- Live rooms: a crowd sends the songs -----------------------------------------------------------
+// spotiky.com/live/<code>. A host (an artist planning a show or on stage, a streamer, someone looking
+// for music, a party) opens a room and shares its link or QR code. People send songs, each with the
+// part they want to hear. What most people ask for comes first, set to the part most of them picked.
+// The host plays it here, or plays it their own way and marks it as on, and a screen for a stage or
+// for OBS shows what's on and who asked.
+//   POST /live/open  { title, from, list, per } → { code, key, room }. from "any": any song on Spotify;
+//                    "list": only the songs of one artist (their top ten), album or playlist
+//   GET  /live/room?code=…&rev=…  → the room (see roomReply), or { same: true, rev, time }
+//   POST /live/send  { code, me, track, start, end, picked, name } → { ok, again, place, left, room }
+//                    From the host's Twitch chat: { code, key, chat: "login", name, track, start, end }
+//   POST /live/host  { code, key, do, … } → { ok, room }, where do is
+//     play { track, start, end }  it's on now      stop          nothing is on
+//     add  { track, start, end }  puts a song next pin { track, on }  moves one up front
+//     keep { track, on }          stars a played song      back { track }  puts a song back in line
+//     drop { track, block }       takes a song off; block also turns away the one person who sent it
+//     set  { title, open, per, order, names, next, chat, votes, color }   clear { what: waiting | played | all }   end
+//     score { track, yes, no }  how the chat voted on a song; play and stop take it too, as score: { … }
+//     hello  changes nothing: the page asks whether its key is the room's
+// There are no accounts here. Whoever has the room's key is its host: it's made once, sent to the
+// browser that opened the room, and only its hash is kept. A person counts once for a song, told by
+// a random text their browser makes for the room (me), scrambled before it's kept.
+// rev goes up with every change. A page that asks again says the one it has, and the usual answer
+// ("same") reads a single row, so a screen can ask every few seconds all night. The room as its pages
+// get it is worked out once for each change and kept, so a crowd opening it reads a single row too.
+// A room nobody has opened for ROOM_DAYS days is deleted with everything sent to it.
+const ROOM_DAYS = 60, ROOM_SONGS = 500, ROOM_SHOWN = 100, ROOM_PLAYED = 60;
+const ROOM_TITLE = 60, ROOM_NAME = 24, ROOM_PER = 20, PART_MAX = 90;   // characters, characters, songs a person, seconds
+const ROOMS_PER_HOUR = 10;          // rooms opened from one place
+const SENDS_PER_HOUR = 900;         // songs asked for in a room from one place (a venue's Wi-Fi is one place, and so are many phones)
+const NEW_PER_HOUR = 240;           // of those, songs that weren't in the room yet
+const CHAT_PER_HOUR = 1500;         // songs sent to a room from its host's chat
+const ROOM_CODE_RE = /^(?=.*[0-9])[0-9a-hjkmnp-tv-z]{4,6}$/;
+// A crowd on one Wi-Fi has one address, and so has a streamer's whole chat. When an address has used up
+// its own searches (or best parts), an open room it names (&room=code) has this many more an hour.
+const ROOM_FINDS_PER_HOUR = 1200;
+async function allowRoom(db, what, url) {
+  if (!url.searchParams.get("room")) return false;
+  const room = await roomOf(db, url.searchParams.get("room"));
+  return !!(room && room.open) && allow(db, `${what}-room:${room.code}`, ROOM_FINDS_PER_HOUR, HOUR);
+}
+const NO_STORE = { "Cache-Control": "no-store" };
+
+async function roomOf(db, given) {
+  const code = String(given || "").toLowerCase();
+  const room = ROOM_CODE_RE.test(code) ? await db.prepare("SELECT * FROM rooms WHERE code = ?").bind(code).first() : null;
+  if (room) room.opts = { from: "any", list: null, per: 3, order: "asked", names: true, next: true, chat: "", votes: false, color: null, ...parseDetail(room.opts) };
+  return room;
+}
+const noRoom = () => json({ error: "There's no room with that code", gone: true }, 404);
+const isHost = async (room, key) => typeof key === "string" && key.length >= 20 && sameText(await sha256hex(key), room.key);
+
+// A title or a name as typed → { value } or { error }
+function roomText(v, max, what) {
+  const t = profileText(v, max, what);
+  if (t.error || !t.value) return t;
+  // links, but not names with dots in them (will.i.am, Dr.Dre)
+  if (/https?:|www\.|[a-z0-9]\.(?:com|net|org|gg|tv|io|co|ly|me|link|xyz|site|shop|app|live|info|biz|top|click|online|store|ru|cn)(?:\/|\s|$)/i.test(t.value)) return { error: `Leave links out of your ${what}` };
+  const flat = t.value.toLowerCase().replace(/[0-9]/g, d => UNLEET[d] || d).replace(/[^a-z]/g, "");
+  return HANDLE_BLOCK.some(w => flat.includes(w)) ? { error: `Your ${what} uses a word Spotiky doesn't use` } : t;
+}
+const roomPer = v => (Number.isInteger(v) && v >= 1 && v <= ROOM_PER ? v : null);
+// The part of a song to play → { start, end } in whole seconds, 90 at most, or null
+function roomPart(body) {
+  const start = Number(body.start), end = Number(body.end);
+  if (body.start == null || body.end == null || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > 36000 || end <= start) return null;
+  return { start, end: Math.min(end, start + PART_MAX) };
+}
+
+async function liveOpen({ body, request, env }) {
+  if (!env.DB) return notSetUp();
+  const db = env.DB;
+  if (!body || typeof body !== "object") return json({ error: "Send what the room is for" }, 400);
+  const title = roomText(body.title, ROOM_TITLE, "title");
+  if (title.error) return json({ error: title.error, field: "title" }, 400);
+  const from = body.from === "list" ? "list" : "any";
+  const asked = from === "list" && body.list && typeof body.list === "object" ? body.list : null;
+  if (from === "list" && !(asked && LIST_TYPES.has(asked.type) && ID_RE.test(String(asked.id || "")))) {
+    return json({ error: "Paste a Spotify link to an artist, an album or a playlist", field: "list" }, 400);
+  }
+  if (!(await allow(db, "room:" + (await ipKey(request, env)), ROOMS_PER_HOUR, HOUR))) {
+    return json({ error: "Too many rooms opened from here. Try again in a while." }, 429);
+  }
+  let list = null, tracks = [];
+  if (asked) {
+    const entity = await embedEntity(asked.type, asked.id);
+    if (!entity) return json({ error: noList(asked.type), field: "list" }, 404);
+    const found = spotifyListReply(asked.type, asked.id, entity);
+    if (!found.tracks.length) return json({ error: `This ${asked.type} has no songs Spotiky can play`, field: "list" }, 404);
+    list = { type: found.type, id: found.id, name: found.name };
+    tracks = found.tracks;
+  }
+  const code = await freshRoom(db);
+  if (!code) return serverError(new Error("no free room code"));
+  const key = randomToken(), now = Date.now();
+  const opts = { from, list, per: roomPer(body.per) || 3, order: "asked", names: true, next: true, chat: "", votes: false };
+  const writes = [db.prepare("INSERT INTO rooms (code, key, title, opts, made, seen) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(code, await sha256hex(key), title.value || "What should I play next?", JSON.stringify(opts), now, now)];
+  for (let i = 0; i < tracks.length; i += 12) {   // 8 values a song; D1 takes 100 in a statement
+    const part = tracks.slice(i, i + 12);
+    writes.push(db.prepare(`INSERT INTO room_songs (room, track, title, artist, duration, state, place, at) VALUES ${part.map(() => "(?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`)
+      .bind(...part.flatMap((t, k) => [code, t.id, t.title || "A song", t.artist || null, t.duration || null, "offer", i + k, now])));
+  }
+  await db.batch(writes);
+  await sweepRooms(db, now).catch(err => console.log("Couldn't clear old rooms: " + err));
+  return json({ code, key, room: await roomNow(db, await roomOf(db, code)) }, 200, NO_STORE);
+}
+
+// Four characters to read out loud or type from a screen, always with a digit; five once those run short
+async function freshRoom(db) {
+  for (let i = 0; i < 12; i++) {
+    const code = withDigit(randomId(i < 8 ? 4 : 5));
+    if (!rude(code) && !(await db.prepare("SELECT 1 AS x FROM rooms WHERE code = ?").bind(code).first())) return code;
+  }
+  return null;
+}
+
+const ROOM_TABLES = ["room_songs", "room_sends", "room_blocks"];
+const endRoom = (db, code) => db.batch([...ROOM_TABLES.map(t => db.prepare(`DELETE FROM ${t} WHERE room = ?`).bind(code)), db.prepare("DELETE FROM rooms WHERE code = ?").bind(code)]);
+async function sweepRooms(db, now) {
+  const { results } = await db.prepare("SELECT code FROM rooms WHERE seen < ? ORDER BY seen LIMIT 5").bind(now - ROOM_DAYS * DAY).all();
+  for (const r of results || []) await endRoom(db, r.code);
+}
+
+async function liveRoom({ url, env }) {
+  if (!env.DB) return notSetUp();
+  const room = await roomOf(env.DB, url.searchParams.get("code"));
+  if (!room) return noRoom();
+  const now = Date.now();
+  if (now - room.seen > 6 * HOUR) await env.DB.prepare("UPDATE rooms SET seen = ? WHERE code = ?").bind(now, room.code).run();
+  if (Number(url.searchParams.get("rev")) === room.rev) return json({ same: true, rev: room.rev, time: now }, 200, NO_STORE);
+  return json(await roomNow(env.DB, room), 200, NO_STORE);
+}
+
+async function roomNow(db, room) {
+  if (room.reply && room.reply_rev === room.rev) {
+    try { return { ...JSON.parse(room.reply), time: Date.now() }; } catch (err) { /* worked out again */ }
+  }
+  const reply = await roomReply(db, room);
+  await db.prepare("UPDATE rooms SET reply = ?, reply_rev = ? WHERE code = ? AND rev = ?").bind(JSON.stringify(reply), room.rev, room.code, room.rev).run();
+  return reply;
+}
+// One change more. "seen" has an index, so it's only written when it's hours old.
+const changed = (db, room, now) => db.prepare(`UPDATE rooms SET rev = rev + 1${now - room.seen > 6 * HOUR ? `, seen = ${Number(now)}` : ""} WHERE code = ?`).bind(room.code);
+
+// The room as every page of it gets it: what's on, the songs in line (the host's own picks first, then
+// by how many people asked, or by who came first), then the rest of the host's list, then what was
+// played, newest first. Who sent what is never in it, only the names people chose to give.
+async function roomReply(db, room) {
+  const { results } = await db.prepare(`SELECT r.*, s.image AS cover, s.duration AS length FROM room_songs r LEFT JOIN songs s ON s.id = r.track
+    WHERE r.room = ? AND r.state != 'passed' LIMIT 1500`).bind(room.code).all();
+  const rows = results || [];
+  const song = r => ({ id: r.track, title: r.title, artist: r.artist || null, image: r.image || r.cover || null, duration: r.duration || r.length || null,
+    start: r.start, end: r.end, fans: r.fans, names: parseList(r.names), parts: parseList(r.parts) });
+  const first = room.opts.order === "first";
+  const waiting = rows.filter(r => r.state === "waiting").sort((a, b) => (a.pin == null) - (b.pin == null) || (a.pin || 0) - (b.pin || 0) || (first ? 0 : b.fans - a.fans) || a.at - b.at);
+  const offers = rows.filter(r => r.state === "offer").sort((a, b) => a.place - b.place);
+  const played = rows.filter(r => r.state === "played").sort((a, b) => b.played - a.played);
+  let on = null;
+  try { on = room.now ? JSON.parse(room.now) : null; } catch (err) { /* nothing on */ }
+  const { from, list, per, order, names, next, chat, votes, color } = room.opts;
+  return {
+    code: room.code, title: room.title, open: !!room.open, from, list, per, order, names, next, chat, votes, color, rev: room.rev, time: Date.now(), now: on,
+    songs: [...waiting.slice(0, ROOM_SHOWN).map(r => ({ ...song(r), asked: true, pinned: r.pin != null })), ...offers.map(r => ({ ...song(r), asked: false }))],
+    more: Math.max(0, waiting.length - ROOM_SHOWN), waiting: waiting.length,
+    played: played.slice(0, ROOM_PLAYED).map(r => ({ ...song(r), kept: !!r.kept, votes: r.yes || r.no ? [r.yes || 0, r.no || 0] : null })), playedAll: played.length,
+  };
+}
+
+// The parts people picked for a song, the most wanted first: [[start, end, people], …], three at most
+function partsOf(votes) {
+  const out = [];
+  let left = votes;
+  while (left.length && out.length < 3) {
+    const p = pickOf(left);
+    out.push([p.start, p.end, p.people]);
+    left = left.filter(v => Math.abs(v.start - p.start) > HOOK_NEAR);
+  }
+  return out;
+}
+
+async function liveSend({ body, request, env }) {
+  if (!env.DB) return notSetUp();
+  const db = env.DB;
+  if (!body || typeof body !== "object") return json({ error: "Send a song" }, 400);
+  const room = await roomOf(db, body.code);
+  if (!room) return noRoom();
+  let chat = null;   // a name from the host's Twitch chat; the host's page sends those
+  if (body.chat != null) {
+    if (!(await isHost(room, body.key))) return json({ error: "Only the room's host can send songs from their chat" }, 403);
+    chat = String(body.chat).toLowerCase();
+    if (!/^[a-z0-9_]{1,25}$/.test(chat)) return json({ error: "That isn't a chat name" }, 400);
+  }
+  const me = chat ? "chat:" + chat : String(body.me || "");
+  if (!chat && !/^[A-Za-z0-9_-]{16,64}$/.test(me)) return json({ error: "Reload the page and try again" }, 400);
+  if (!room.open) return json({ error: "This room isn't taking songs right now", closed: true }, 409);
+  const track = String(body.track || ""), part = roomPart(body);
+  if (!ID_RE.test(track) || !part) return json({ error: "Pick a song and the part you want to hear" }, 400);
+  const name = roomText(body.name, ROOM_NAME, "name");
+  if (name.error && !chat) return json({ error: name.error, field: "name" }, 400);
+  const who = (await keyed(env, `room:${room.code}:${me}`)).slice(0, 32);
+  if (await db.prepare("SELECT 1 AS x FROM room_blocks WHERE room = ? AND who = ?").bind(room.code, who).first()) {
+    return json({ error: "The host isn't taking songs from you in this room", blocked: true }, 403);
+  }
+  const ip = await ipKey(request, env);
+  if (!(await allow(db, `send:${room.code}:${chat ? "chat" : ip}`, chat ? CHAT_PER_HOUR : SENDS_PER_HOUR, HOUR))) {
+    return json({ error: "Too many songs sent from here. Try again in a while." }, 429);
+  }
+  const have = await db.prepare("SELECT * FROM room_songs WHERE room = ? AND track = ?").bind(room.code, track).first();
+  if (!have && room.opts.from === "list") return json({ error: "Pick one of the songs on this room's list" }, 400);
+  if (have && have.state === "played") return json({ error: "That one has been played already", played: true }, 409);
+  if (have && have.state === "passed") return json({ error: "The host passed on that one", passed: true }, 409);
+  const mine = (await db.prepare(`SELECT s.track AS track, s.name AS name FROM room_sends s JOIN room_songs r ON r.room = s.room AND r.track = s.track
+    WHERE s.room = ? AND s.who = ? AND r.state = 'waiting'`).bind(room.code, who).all()).results || [];
+  const before = mine.find(r => r.track === track), again = !!before, per = room.opts.per;
+  if (!again && mine.length >= per) {
+    return json({ error: `You have ${per === 1 ? "a song" : per + " songs"} in line already. When one has been played you can send another.`, full: true, left: 0 }, 409);
+  }
+  const now = Date.now();
+  if (!have) {
+    const line = await db.prepare("SELECT COUNT(*) AS n FROM room_songs WHERE room = ? AND state = 'waiting'").bind(room.code).first();
+    if (line.n >= ROOM_SONGS) return json({ error: "The line is full for now. Try again after a few songs.", full: true }, 409);
+    if (!chat && !(await allow(db, `new:${room.code}:${ip}`, NEW_PER_HOUR, HOUR))) return json({ error: "Too many songs sent from here. Try again in a while." }, 429);
+    const facts = await factsOf(db, track);
+    if (!facts) return json({ error: "Spotify doesn't know this song" }, 404);
+    await db.prepare(`INSERT INTO room_songs (room, track, title, artist, image, duration, state, at) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?)
+      ON CONFLICT (room, track) DO NOTHING`).bind(room.code, track, facts.title, facts.artist, facts.image, facts.duration, now).run();
+  }
+  const picked = body.picked === true || body.picked === 1 ? 1 : 0, called = (name.error ? "" : name.value) || null;
+  const added = await db.prepare(`INSERT INTO room_sends (room, track, who, name, start, "end", picked, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (room, track, who) DO NOTHING`)
+    .bind(room.code, track, who, called, part.start, part.end, picked, now).run();
+  const one = added.meta && added.meta.changes === 1 ? 1 : 0;   // counted in the database, so a crowd sending at once adds up
+  if (!one) {
+    await db.prepare(`UPDATE room_sends SET name = ?, start = ?, "end" = ?, picked = ? WHERE room = ? AND track = ? AND who = ?`)
+      .bind(called, part.start, part.end, picked, room.code, track, who).run();
+  }
+  // The part most people picked, from 300 of them (in the order of their scrambled marks, so a fair
+  // sample), and the first three names
+  const { results: sends } = await db.prepare('SELECT who, start, "end", picked FROM room_sends WHERE room = ? AND track = ? LIMIT 300').bind(room.code, track).all();
+  const parts = partsOf(sends.filter(v => v.picked));
+  const best = parts[0] || (have && have.fans > (again ? 1 : 0) && have.start != null ? [have.start, have.end] : [part.start, part.end]);
+  const names = (parseList(have && have.names) || []).filter(n => !before || n !== before.name);
+  if (called && !names.includes(called) && names.length < 3) names.push(called);
+  await db.batch([
+    db.prepare(`UPDATE room_songs SET fans = fans + ?, names = ?, start = ?, "end" = ?, parts = ?, at = CASE WHEN state = 'offer' THEN ? ELSE at END, state = 'waiting' WHERE room = ? AND track = ?`)
+      .bind(one, JSON.stringify(names), best[0], best[1], JSON.stringify(parts), now, room.code, track),
+    changed(db, room, now),
+  ]);
+  // a part someone chose by hand also counts as a pick of the song's best part, once from one place
+  if (picked && !chat && (await allow(db, "pick:" + ip, PICKS_PER_HOUR, HOUR))) await pickWrite(db, "ip:" + ip, track, part.start, part.end).run();
+  const reply = await roomNow(db, await roomOf(db, room.code));
+  return json({ ok: true, again, place: reply.songs.findIndex(x => x.asked && x.id === track) + 1 || null, left: per - mine.length - (again ? 0 : 1), room: reply }, 200, NO_STORE);
+}
+
+async function liveHost({ body, env }) {
+  if (!env.DB) return notSetUp();
+  const db = env.DB;
+  if (!body || typeof body !== "object") return json({ error: "Send what to do" }, 400);
+  const room = await roomOf(db, body.code);
+  if (!room) return noRoom();
+  if (!(await isHost(room, body.key))) return json({ error: "This link can't run the room. Open it with the host link.", host: false }, 403);
+  const act = Object.prototype.hasOwnProperty.call(HOST_DOES, String(body.do)) ? HOST_DOES[body.do] : null;
+  if (!act) return json({ error: "That isn't something a host can do" }, 400);
+  const track = String(body.track || "");
+  const done = await act({ db, room, body, track, code: room.code, now: Date.now() });
+  if (done && done.error) return json({ error: done.error, ...(done.field ? { field: done.field } : {}) }, done.status || 400);
+  if (done && done.ended) return json({ ok: true, ended: true }, 200, NO_STORE);
+  if (done && done.same) return json({ ok: true, room: await roomNow(db, room) }, 200, NO_STORE);
+  await changed(db, room, Date.now()).run();
+  return json({ ok: true, room: await roomNow(db, await roomOf(db, room.code)) }, 200, NO_STORE);
+}
+
+// A song the host names, with its row in the room (made when it isn't there yet) → { row, part } or { error }
+async function hostSong({ db, body, track, code, now }) {
+  const part = roomPart(body);
+  if (!ID_RE.test(track) || !part) return { error: "Pick a song and the part to play" };
+  const get = () => db.prepare("SELECT r.*, s.image AS cover, s.duration AS length FROM room_songs r LEFT JOIN songs s ON s.id = r.track WHERE r.room = ? AND r.track = ?").bind(code, track).first();
+  let row = await get();
+  if (!row) {
+    const facts = await factsOf(db, track);
+    if (!facts) return { error: "Spotify doesn't know this song", status: 404 };
+    await db.prepare(`INSERT INTO room_songs (room, track, title, artist, image, duration, state, at) VALUES (?, ?, ?, ?, ?, ?, 'passed', ?)
+      ON CONFLICT (room, track) DO NOTHING`).bind(code, track, facts.title, facts.artist, facts.image, facts.duration, now).run();
+    row = await get();
+  }
+  return { row, part };
+}
+const oneSong = (db, sql) => ({ code, track, args = [] }) => db.prepare(`UPDATE room_songs SET ${sql} WHERE room = ? AND track = ?`).bind(...args, code, track).run();
+
+// How the host's chat voted on a song: { track, yes, no }
+async function keepScore(db, code, score) {
+  const n = v => (Number.isInteger(v) && v >= 0 && v <= 1e6 ? v : null);
+  if (!score || typeof score !== "object" || !ID_RE.test(String(score.track || "")) || n(score.yes) == null || n(score.no) == null) return false;
+  await db.prepare("UPDATE room_songs SET yes = ?, no = ? WHERE room = ? AND track = ? AND state = 'played'").bind(score.yes, score.no, code, score.track).run();
+  return true;
+}
+
+const ROOM_COLORS = 12;   // the posters live.js has
+const HOST_DOES = {
+  hello: () => ({ same: true }),
+  async play(x) {
+    const got = await hostSong(x);
+    if (got.error) return got;
+    if (x.body.score) await keepScore(x.db, x.code, x.body.score);
+    const { row, part } = got;
+    const on = { id: row.track, title: row.title, artist: row.artist || null, image: row.image || row.cover || null, duration: row.duration || row.length || null,
+      ...part, names: parseList(row.names), fans: row.fans, at: x.now };
+    await oneSong(x.db, `state = 'played', played = ?, pin = NULL, yes = NULL, no = NULL, start = ?, "end" = ?`)({ ...x, args: [x.now, part.start, part.end] });
+    await x.db.prepare("UPDATE rooms SET now = ? WHERE code = ?").bind(JSON.stringify(on), x.code).run();
+  },
+  async stop(x) {
+    if (x.body.score) await keepScore(x.db, x.code, x.body.score);
+    await x.db.prepare("UPDATE rooms SET now = NULL WHERE code = ?").bind(x.code).run();
+  },
+  score: async x => ((await keepScore(x.db, x.code, x.body)) ? null : { error: "Send the song and its votes" }),
+  async add(x) {
+    const got = await hostSong(x);
+    if (got.error) return got;
+    await oneSong(x.db, `at = CASE WHEN state = 'waiting' THEN at ELSE ? END, state = 'waiting', played = NULL, pin = ?, start = ?, "end" = ?`)({ ...x, args: [x.now, x.now, got.part.start, got.part.end] });
+  },
+  pin: x => oneSong(x.db, "pin = ?")({ ...x, args: [x.body.on === false ? null : x.now] }).then(() => null),
+  keep: x => oneSong(x.db, "kept = ?")({ ...x, args: [x.body.on === false ? 0 : 1] }).then(() => null),
+  back: x => oneSong(x.db, "state = CASE WHEN fans = 0 AND place IS NOT NULL THEN 'offer' ELSE 'waiting' END, played = NULL, kept = 0, pin = NULL")(x).then(() => null),
+  async drop(x) {
+    const { results: from } = await x.db.prepare("SELECT who FROM room_sends WHERE room = ? AND track = ? LIMIT 2").bind(x.code, x.track).all();
+    if (x.body.block === true && from.length === 1) {
+      await x.db.prepare("INSERT INTO room_blocks (room, who) VALUES (?, ?) ON CONFLICT DO NOTHING").bind(x.code, from[0].who).run();
+    }
+    await oneSong(x.db, "state = 'passed', pin = NULL")(x);
+  },
+  async set(x) {
+    const b = x.body, opts = { ...x.room.opts };
+    let title = x.room.title;
+    if (b.title !== undefined) {
+      const t = roomText(b.title, ROOM_TITLE, "title");
+      if (t.error) return { error: t.error, field: "title" };
+      if (t.value) title = t.value;
+    }
+    if (roomPer(b.per)) opts.per = b.per;
+    if (b.order === "asked" || b.order === "first") opts.order = b.order;
+    for (const k of ["names", "next", "votes"]) if (typeof b[k] === "boolean") opts[k] = b[k];
+    if (b.color === null || (Number.isInteger(b.color) && b.color >= 0 && b.color < ROOM_COLORS)) opts.color = b.color;
+    if (typeof b.chat === "string") {   // the host's Twitch channel: the room's screen reads the votes in it too
+      const channel = b.chat.trim().toLowerCase();
+      if (channel && !/^[a-z0-9_]{2,25}$/.test(channel)) return { error: "That isn't a Twitch channel's name", field: "chat" };
+      opts.chat = channel;
+    }
+    const open = typeof b.open === "boolean" ? (b.open ? 1 : 0) : x.room.open;
+    await x.db.prepare("UPDATE rooms SET title = ?, opts = ?, open = ? WHERE code = ?").bind(title, JSON.stringify(opts), open, x.code).run();
+  },
+  // A fresh start with the same link. Songs on the host's own list go back on offer, the rest go.
+  async clear(x) {
+    const states = { waiting: ["waiting"], played: ["played"], all: ["waiting", "played", "passed"] }[x.body.what];
+    if (!states) return { error: "Say what to clear" };
+    const marks = states.map(() => "?").join(", "), at = [x.code, ...states];
+    await x.db.batch([
+      x.db.prepare(`DELETE FROM room_sends WHERE room = ? AND track IN (SELECT track FROM room_songs WHERE room = ? AND state IN (${marks}))`).bind(x.code, ...at),
+      x.db.prepare(`DELETE FROM room_songs WHERE room = ? AND state IN (${marks}) AND place IS NULL`).bind(...at),
+      x.db.prepare(`UPDATE room_songs SET state = 'offer', fans = 0, names = NULL, parts = NULL, start = NULL, "end" = NULL, kept = 0, pin = NULL, played = NULL, yes = NULL, no = NULL
+        WHERE room = ? AND state IN (${marks}) AND place IS NOT NULL`).bind(...at),
+      ...(x.body.what === "waiting" ? [] : [x.db.prepare("UPDATE rooms SET now = NULL WHERE code = ?").bind(x.code)]),
+    ]);
+  },
+  end: x => endRoom(x.db, x.code).then(() => ({ ended: true })),
+};
+
+// The preview of a room's link
+async function liveCard(db, code) {
+  const room = await roomOf(db, code);
+  if (!room) return null;
+  const { n } = await db.prepare("SELECT COUNT(*) AS n FROM room_songs WHERE room = ? AND fans > 0").bind(room.code).first();
+  return { type: "website", title: `Send a song: ${room.title}`, description: "Pick a song and the part you want to hear." + (n ? ` ${n} ${n === 1 ? "song" : "songs"} sent so far.` : ""), color: GREEN, hide: true };
 }
 
 // ---- Trending: what listeners here play most ------------------------------------------------------
@@ -4009,6 +4420,23 @@ function wordFor(code, words) {
   return (words && typeof words[code] === "string" && words[code]) || null;
 }
 
+// A song's title, artists, cover and length, from its oEmbed answer and its embed page
+function factsFrom(oe, html) {
+  const title = (oe && typeof oe.title === "string" && oe.title.trim()) || (html && titleIn(html));
+  const cover = (html && coverIn(html)) || coverFrom(oe);
+  return { title: title || null, artist: (html && artistsIn(html)) || null, image: (cover && cover.url) || null, duration: (html && durationIn(html)) || null };
+}
+// The same for a song by its ID: what's kept in the table songs, else read from Spotify and kept
+async function factsOf(db, id) {
+  const known = await db.prepare("SELECT title, artist, image, duration FROM songs WHERE id = ?").bind(id).first();
+  if (known && known.title) return known;
+  const [oe, html] = await Promise.all([oembedData(id), embedPage(id)]);
+  const song = factsFrom(oe, html);
+  if (!song.title) return null;
+  await keepSong(db, id, song);
+  return song;
+}
+
 // ---- Previews ----------------------------------------------------------------------------
 
 async function preview(url, env, ctx) {
@@ -4020,8 +4448,8 @@ async function preview(url, env, ctx) {
 
   try {
     const [oe, html] = await Promise.all([oembedData(trackId), embedPage(trackId)]);
-    const title = (oe && typeof oe.title === "string" && oe.title.trim()) || (html && titleIn(html));
-    if (html == null && !title) {
+    const song = factsFrom(oe, html);   // the playlist maker shows the cover, artist and length beside each song
+    if (html == null && !song.title) {
       return json({ error: "Could not load embed page" }, 502);
     }
 
@@ -4036,9 +4464,6 @@ async function preview(url, env, ctx) {
       }
     }
 
-    // The playlist maker shows the cover, artist and length beside each song
-    const cover = (html && coverIn(html)) || coverFrom(oe);
-    const song = { title: title || null, artist: (html && artistsIn(html)) || null, image: (cover && cover.url) || null, duration: (html && durationIn(html)) || null };
     if (song.title && env && env.DB) {   // kept, so the next list with this song gets it in one answer (GET /songs)
       const kept = keepSong(env.DB, trackId, song).catch(err => console.log("Couldn't keep a song: " + err));
       if (ctx && ctx.waitUntil) ctx.waitUntil(kept); else await kept;
@@ -4083,6 +4508,7 @@ const BOT_WAIT = 4000, PERSON_WAIT = 700;   // milliseconds; Discord gives a who
 const MAKER_CARD = { type: "website", title: "Make a playlist on Spotiky", description: "Line up songs and clips, then share them as one link." };
 const ACCOUNT_CARD = { type: "website", title: "Your Spotiky collection", description: "Your playlists, the codes you named and your clips." };
 const CHARTS_CARD = { type: "website", title: "Spotiky charts", description: "The songs everyone's playing, each at its best part." };
+const LIVE_CARD = { type: "website", title: "Spotiky Live: your crowd sends the songs", description: "Open a room and share its link or QR code. People send songs, each from the part they want to hear." };
 const TRENDING_CARD = { type: "website", title: "Trending on Spotiky", description: "The songs listeners here played most, each at its best part." };
 // The collection page's sleeve colors, so a playlist's preview matches its sleeve
 const SLEEVES = ["#2b4c7e", "#7a2e3b", "#1f5c4a", "#5b3a82", "#b8532c", "#233d3f", "#8a6d1f", "#2f2f2f", "#3e5f8a", "#6b4f3a", "#1d4b2c", "#4a2545"];
@@ -4110,6 +4536,10 @@ const fresh = request => {
   u.searchParams.set("_", Date.now().toString(36));
   return fetch(new Request(u.toString(), request));
 };
+// Every page is the one app page, so GitHub Pages is asked for it at "/" rather than at the page's
+// own address. A folder of data files at that address would otherwise answer instead: charts/
+// holds index.json, which GitHub Pages serves as the folder's page, and /charts redirects to it.
+const appPage = request => fresh(new Request(new URL("/", request.url).toString(), request));
 
 async function site(request, env, ctx, url) {
   if (ctx && ctx.passThroughOnException) ctx.passThroughOnException();   // an error here still shows the page
@@ -4125,13 +4555,13 @@ async function site(request, env, ctx, url) {
     const card = previewFor(route, env).catch(() => undefined);
     if (ctx && ctx.waitUntil) ctx.waitUntil(card);   // it finishes, and fills the caches, after a timed-out page has gone out
     const [page, found] = await Promise.all([
-      fresh(request.method === "HEAD" ? new Request(request, { method: "GET" }) : request),
+      appPage(request.method === "HEAD" ? new Request(request, { method: "GET" }) : request),
       within(card, bot ? BOT_WAIT : PERSON_WAIT),
     ]);
     if (found && found.moved) return Response.redirect(`${SITE}/@${found.moved}`, 302);   // a profile's old handle
     return await withCard(page, found === undefined ? fallbackCard(route) : found, request, url);
   } catch (err) {
-    return fresh(request);
+    return appPage(request);
   }
 }
 
@@ -4159,8 +4589,11 @@ function pageRoute(url) {
   }
   const chart = path.match(/^\/charts\/([a-z0-9-]{1,80})\/?$/);
   if (chart) return { kind: "chart", slug: chart[1] };
-  const album = path.match(/^\/album\/([a-zA-Z0-9]{22})\/?$/);   // open.spotify.com/album/ID with f→k
-  if (album) return { kind: "spotify", type: "album", id: album[1] };
+  if (/^\/live\/?$/i.test(path)) return { kind: "page", card: LIVE_CARD };
+  const live = path.match(/^\/live\/([0-9a-z]{4,6})(?:\/screen)?\/?$/i);
+  if (live) return { kind: "live", code: live[1].toLowerCase() };
+  const album = path.match(/^\/(album|artist)\/([a-zA-Z0-9]{22})\/?$/);   // open.spotify.com/album/ID with f→k
+  if (album) return { kind: "spotify", type: album[1], id: album[2] };
   const pl = path.match(/^\/playlist(?:\/(.*))?$/i);
   if (pl) {
     const list = (pl[1] || "").replace(/\/+$/, "");
@@ -4218,6 +4651,7 @@ async function previewFor(route, env) {
     return id ? trackCard({ ...route, id }, route.code, db) : null;
   }
   if (route.kind === "profile") return profileCard(db, route.handle);
+  if (route.kind === "live") return liveCard(db, route.code);
   if (route.kind === "list") {
     const row = await db.prepare(`SELECT p.items AS items, p.labels AS labels, s.deleted AS deleted
       FROM playlists p LEFT JOIN shelf s ON s.id = p.id WHERE p.id = ?`).bind(route.id).first();
@@ -4299,10 +4733,10 @@ async function spotifyListCard({ type, id }) {
   const n = list.tracks.length;
   const first = list.tracks.slice(0, 3).map(t => t.title).filter(Boolean).join(", ");
   return {
-    type: type === "album" ? "music.album" : "music.playlist",
+    type: { album: "music.album", artist: "profile" }[type] || "music.playlist",
     title: list.name ? `${list.name}, the best parts` : "The best parts of a Spotify " + type,
-    description: [`${n} ${n === 1 ? "song" : "songs"}, each at its best part`, first].filter(Boolean).join(" · "),
-    image: list.image ? { ...list.image, alt: `Cover of ${list.name || "the " + type}` } : null,
+    description: [`${type === "artist" ? "Top " : ""}${n} ${n === 1 ? "song" : "songs"}, each at its best part`, first].filter(Boolean).join(" · "),
+    image: list.image ? { ...list.image, alt: `${type === "artist" ? "Photo" : "Cover"} of ${list.name || "the " + type}` } : null,
     color: GREEN,
   };
 }
@@ -4353,6 +4787,7 @@ function fallbackCard(route) {
   if (route.kind === "genre") return { type: "music.playlist", title: `${genreTitle(route)}, the best parts`, description: "Today’s iTunes chart for the genre, each song at its best part.", color: GREEN };
   if (route.kind === "spotify") return { type: "music.playlist", title: `The best parts of a Spotify ${route.type}`, description: "Each song plays from its best part.", color: GREEN };
   if (route.kind === "chart") return { type: "music.playlist", title: "A Spotiky chart", description: "The songs everyone's playing, each at its best part.", color: GREEN };
+  if (route.kind === "live") return { type: "website", title: "Send a song", description: "Pick a song and the part you want to hear.", color: GREEN, hide: true };
   if (route.kind === "profile") return { type: "profile", title: `@${route.handle} on Spotiky`, description: "Playlists and clips on Spotiky.", color: GREEN };
   if (route.kind === "track" || route.kind === "code") {
     return { type: "music.song", title: "Play this song on Spotiky", description: [clipText(route.start, route.end), route.code].filter(Boolean).join(" · "), color: GREEN };
@@ -4530,7 +4965,10 @@ function brighten(hex) {
 // a code or playlist that doesn't exist keeps its 404)
 async function withCard(page, card, request, url) {
   const ours = (page.status === 404 || page.status === 200) && /text\/html/i.test(page.headers.get("Content-Type") || "");
-  if (!ours || card === null) return page;
+  if (!ours) return page;
+  if (card === null) {   // the address names nothing (a chart or profile that isn't there): the page, as a 404
+    return new Response(request.method === "HEAD" ? null : page.body, { status: 404, headers: page.headers });
+  }
   if (card === GONE) return new Response(page.body, { status: 410, headers: page.headers });
   const html = await page.text();
   const headers = new Headers(page.headers);
@@ -4555,6 +4993,7 @@ function previewHead(card, pageUrl) {
     if (card.image.width && card.image.height) tags.push(["property", "og:image:width", card.image.width], ["property", "og:image:height", card.image.height]);
     tags.push(["property", "og:image:alt", card.image.alt]);
   }
+  if (card.hide) tags.push(["name", "robots", "noindex"]);   // for whoever has the link, not for search engines
   tags.push(["name", "twitter:card", card.image ? "summary_large_image" : "summary"]);
   tags.push(["name", "theme-color", card.color || GREEN]);
   const lines = tags.filter(t => t[2] != null && t[2] !== "").map(([attr, key, value]) => `<meta ${attr}="${key}" content="${escAttr(value)}">`);

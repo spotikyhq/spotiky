@@ -481,7 +481,8 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
     `a Spanish browser gets the page in Spanish: "${await text(page, '#subtitle')}"`);
   const hints = await page.$$eval('#editorHint > p', ps => ps.map(x => x.textContent.replace(/\s+/g, ' ').trim()));
   check(/^Escribe el nombre de una canción/.test(hints[0]) && hints[1] === 'Pega una playlist o un álbum entero de Spotify y cada canción empieza en su mejor parte. O crea una con tu historial de escucha, o escucha las listas de éxitos.'
-    && /^El enlace de una playlist/.test(hints[2]) && /^Inicia sesión en Spotify/.test(hints[3]), 'what it says at the top');
+    && /^El enlace de una playlist/.test(hints[2]) && hints[3] === '¿Das un concierto, haces streaming o montas una fiesta? Abre una sala en vivo y tu público manda las canciones.'
+    && /^Inicia sesión en Spotify/.test(hints[4]), 'what it says at the top');
   check(await text(page, '#editorHint a[href="/charts"]') === 'listas de éxitos' && await text(page, '#editorHint button.link-btn') === 'crea una con tu historial de escucha', 'with the links still links, in their place in the sentence');
   check(await page.getAttribute('#rows .row input.song', 'placeholder') === 'Nombre, enlace o código de la canción' && await page.getAttribute('#rows .row .t-start', 'placeholder') === 'Inicio'
     && await text(page, '#playBtn') === 'Reproducir' && await text(page, '#status') === 'Reproductor listo: escribe el nombre de una canción o pega su enlace', `the song box, the Play button and the status line: "${await text(page, '#status')}"`);

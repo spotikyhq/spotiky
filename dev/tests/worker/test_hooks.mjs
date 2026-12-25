@@ -247,12 +247,17 @@ check(st === 400, 'not an ID: 400');
 console.log('### Link previews');
 const PAGE = readFileSync(new URL('../../../index.html', import.meta.url), 'utf8');
 const CHART = { title: 'VTuber songs, Dec 2026', blurb: 'Each singer\'s most-played song on Spotify, at its best part.', items: [{ id: T1, title: 'First <Song>' }, { id: T2, title: 'Second' }] };
+const CHART_INDEX = JSON.stringify({ charts: [{ slug: 'vtuber-2026-12', title: CHART.title }] });
+const origin = [];
 const spotifyFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = input instanceof Request ? input.url : String(input);
-  if (url.startsWith('https://spotiky.com/')) {
+  if (url.startsWith('https://spotiky.com/')) {   // GitHub Pages, as it answers
     const path = new URL(url).pathname;
+    origin.push(path);
     if (path === '/charts/vtuber-2026-12.json') return new Response(JSON.stringify(CHART), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (path === '/charts') return new Response('Moved', { status: 301, headers: { Location: 'https://spotiky.com/charts/' } });   // a folder
+    if (path === '/charts/' || path === '/charts/index.json') return new Response(CHART_INDEX, { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8' } });   // its index.json
     if (path.endsWith('.json')) return new Response('Not found', { status: 404 });
     return new Response(PAGE, { status: path === '/' ? 200 : 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
   }
@@ -263,9 +268,9 @@ const DISCORD = 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.co
 const ctx = { waitUntil() {}, passThroughOnException() {} };
 async function page(path) {
   const r = await worker.fetch(new Request('https://spotiky.com' + path, { headers: { 'User-Agent': DISCORD } }), env, ctx);
-  const html = await r.text();
+  const html = await r.text(), type = r.headers.get('Content-Type') || '';
   const meta = k => ((html.split(/<\/head>/i)[0].match(new RegExp(`<meta (?:property|name)="${k}" content="([^"]*)"`)) || [])[1] || '').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
-  return { status: r.status, meta };
+  return { status: r.status, meta, html: /text\/html/.test(type) && /<!DOCTYPE html>/i.test(html) };
 }
 let p = await page(`/playlist/${PL}`);
 check(p.status === 200 && p.meta('og:title') === 'Late & Loud, the best parts', `a Spotify playlist's address: "${p.meta('og:title')}"`);
@@ -274,9 +279,16 @@ p = await page(`/album/${AL}`);
 check(p.status === 200 && p.meta('og:title') === 'Night Album, the best parts' && p.meta('og:type') === 'music.album', 'an album (open.spotiky.com/album/ID)');
 p = await page('/charts/vtuber-2026-12');
 check(p.status === 200 && p.meta('og:title') === CHART.title && p.meta('og:description') === CHART.blurb, `a chart: "${p.meta('og:title')}"`);
+origin.length = 0;
 p = await page('/charts');
-check(p.status === 200 && p.meta('og:title') === 'Spotiky charts', 'the charts page');
+check(p.status === 200 && p.html && p.meta('og:title') === 'Spotiky charts' && origin.join() === '/', `the charts page, though GitHub Pages has a folder there (asked for: ${origin.join()})`);
+p = await page('/charts/');
+check(p.status === 200 && p.html && p.meta('og:title') === 'Spotiky charts', 'and with a slash, where GitHub Pages would answer with the folder’s index.json');
+const raw = await worker.fetch(new Request('https://spotiky.com/charts/index.json'), env, ctx);
+check(raw.status === 200 && /json/.test(raw.headers.get('Content-Type')) && (await raw.json()).charts.length === 1, 'the list of charts itself still comes as it is');
 p = await page('/charts/no-such-chart');
-check(p.status === 404 && p.meta('og:title') !== CHART.title, "a chart that doesn't exist: the page as it is");
+check(p.status === 404 && p.html && p.meta('og:title') !== CHART.title, "a chart that doesn't exist: the page, as a 404");
+const head = await worker.fetch(new Request('https://spotiky.com/charts', { method: 'HEAD' }), env, ctx);
+check(head.status === 200 && /text\/html/.test(head.headers.get('Content-Type')) && !(await head.text()), 'HEAD /charts: the page’s headers, no body');
 
 T.done();
