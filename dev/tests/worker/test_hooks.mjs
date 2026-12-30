@@ -3,7 +3,7 @@
 // songs from Spotify's embed page. spotiky.com/playlist/<Spotify ID>, /album/<ID> and /charts get
 // their own link previews.
 import { readFileSync } from 'node:fs';
-import { resend, goodAnswer, fakeAI, newEnv, post, get, one, all, T, worker, SONGS, PAGES } from './fakes.mjs';
+import { resend, goodAnswer, fakeAI, newEnv, post, get, one, all, T, worker, SONGS, PAGES, SONG_COUNTS } from './fakes.mjs';
 const check = T.check.bind(T);
 const SECRETS = { PEPPER: 'a-long-random-pepper-for-tests-0123456789abcdef', RESEND_API_KEY: 're_test_key' };
 const lastCode = () => (resend.sent[resend.sent.length - 1].text.match(/\b(\d{6})\b/) || [])[1];
@@ -243,6 +243,18 @@ check(st === 200 && list.type === 'album' && list.tracks.length === 2 && list.im
 check(st === 404 && /public/.test(h.error), `a playlist Spotify won't show: 404 "${h.error}"`);
 [st] = await get('/spotify/list?id=short', env);
 check(st === 400, 'not an ID: 400');
+check(list.total === undefined, 'a playlist shorter than 100 songs: no count asked for');
+const BIG = 'B'.repeat(21) + '7', BIGGER = 'B'.repeat(21) + '8', BIGGEST = 'B'.repeat(21) + '9';
+const hundred = Array.from({ length: 100 }, (_, i) => [`spotify:track:${('H' + String(i).padStart(3, '0')).padEnd(22, 'h')}`, `Song ${i}`, 'Band', 180000]);
+PAGES[BIG] = entity('playlist', 'Birthday', 'Alice', hundred);
+SONG_COUNTS[BIG] = 2500;
+[st, list] = await get(`/spotify/list?id=${BIG}`, env);
+check(st === 200 && list.tracks.length === 100 && list.total === 2500, `a playlist that fills the 100: its page says it has ${list.total} songs`);
+PAGES[BIGGER] = entity('playlist', 'Exactly 100', 'Alice', hundred);
+SONG_COUNTS[BIGGER] = 100;
+PAGES[BIGGEST] = entity('playlist', 'Page gone', 'Alice', hundred);
+const [st2, list2] = await get(`/spotify/list?id=${BIGGER}`, env), [st3, list3] = await get(`/spotify/list?id=${BIGGEST}`, env);
+check(st2 === 200 && list2.total === undefined && st3 === 200 && list3.tracks.length === 100 && list3.total === undefined, 'exactly 100, or a page that says nothing: no total, and the songs still come');
 
 console.log('### Link previews');
 const PAGE = readFileSync(new URL('../../../index.html', import.meta.url), 'utf8');

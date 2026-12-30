@@ -7,16 +7,20 @@
 //                        shows a host what everyone else sees
 //   /live/<code>/screen  what's on and who asked for it, for a stage, a TV or a second monitor. ?obs is a
 //                        small card on nothing, for OBS, and ?dark is on black, for LED walls
+//   /party, /party/<ID>  Party Mode, drawn by party.js (with party-core.js), which gets these helpers as
+//                        window.SpotikyLive. A party is a room whose list is the mix, played at the same
+//                        length of each song, where guests can vote to skip one, and that can start at a time.
 (() => {
   'use strict';
 
   const root = document.getElementById('liveView');
   root.setAttribute('role', 'main');
-  const at = decodeSafe(location.pathname).match(/^\/live(?:\/([^/]+?)(\/screen)?)?\/?$/i) || ['', 'none'];
+  const at = decodeSafe(location.pathname).match(/^\/live(?:\/([^/]+?)(\/screen)?)?\/?$/i) || (/^\/party(\/|$)/i.test(location.pathname) ? ['', ''] : ['', 'none']);
   const CODE = at[1] ? at[1].toLowerCase() : '';
   const query = new URLSearchParams(location.search);
   if (/^[0-9a-z]{4,6}$/.test(CODE)) roomQuery = '&room=' + CODE;   // see ROOM_FINDS_PER_HOUR in the Worker
   const POLL_MS = 4000;                       // how often the host's page and the screen ask for news
+  const PARTY_CORE_JS = '/party-core.js?v=1', PARTY_JS = '/party.js?v=1';
   const PART_MAX = 90, PART_LEN = 22;         // seconds: the longest part, and one when nothing says how long
   const ID22 = /^[A-Za-z0-9]{22}$/;
   const wait = ms => new Promise(done => setTimeout(done, ms));
@@ -129,6 +133,12 @@
     ["That isn’t a link to an artist, an album or a playlist.", "Ese enlace no es de un artista, un álbum ni una playlist.", "Esse link não é de um artista, álbum ou playlist.", "Ce lien ne mène ni à un artiste, ni à un album, ni à une playlist.", "Das ist kein Link zu einem Künstler, einem Album oder einer Playlist.", "Questo link non porta a un artista, un album o una playlist.", "Bu, bir sanatçı, albüm ya da çalma listesi bağlantısı değil.", "Itu bukan tautan ke artis, album, atau playlist.", "यह किसी कलाकार, एल्बम या प्लेलिस्ट का लिंक नहीं है।", "アーティスト、アルバム、プレイリストのリンクではありません。", "아티스트, 앨범 또는 플레이리스트 링크가 아닙니다."],
     ["No artist found by that name. Paste a Spotify link instead.", "No se encontró ningún artista con ese nombre. Pega un enlace de Spotify.", "Nenhum artista encontrado com esse nome. Cole um link do Spotify.", "Aucun artiste trouvé avec ce nom. Collez plutôt un lien Spotify.", "Kein Künstler mit diesem Namen gefunden. Füge stattdessen einen Spotify-Link ein.", "Nessun artista trovato con quel nome. Incolla invece un link Spotify.", "Bu adla sanatçı bulunamadı. Bunun yerine bir Spotify bağlantısı yapıştır.", "Tidak ada artis dengan nama itu. Tempel saja tautan Spotify.", "इस नाम का कोई कलाकार नहीं मिला। इसके बजाय Spotify लिंक पेस्ट करें।", "その名前のアーティストは見つかりません。Spotifyのリンクを貼り付けてください。", "그 이름의 아티스트를 찾지 못했습니다. Spotify 링크를 붙여넣으세요."],
     ["Search isn’t answering right now. Paste a Spotify link instead.", "La búsqueda no responde ahora mismo. Pega un enlace de Spotify.", "A busca não está respondendo agora. Cole um link do Spotify.", "La recherche ne répond pas pour le moment. Collez plutôt un lien Spotify.", "Die Suche antwortet gerade nicht. Füge stattdessen einen Spotify-Link ein.", "La ricerca non risponde in questo momento. Incolla invece un link Spotify.", "Arama şu anda yanıt vermiyor. Bunun yerine bir Spotify bağlantısı yapıştır.", "Pencarian sedang tidak merespons. Tempel saja tautan Spotify.", "खोज अभी जवाब नहीं दे रही। इसके बजाय Spotify लिंक पेस्ट करें।", "現在、検索が応答していません。Spotifyのリンクを貼り付けてください。", "지금 검색이 응답하지 않습니다. Spotify 링크를 붙여넣으세요."],
+    // at a party (Party Mode)
+    ["Skip this one", "Saltar esta", "Pular esta", "Passer celui-ci", "Den hier überspringen", "Salta questo", "Bunu geç", "Lewati yang ini", "इसे छोड़ें", "この曲をスキップ", "이 곡 건너뛰기"],
+    ["You asked to skip it", "Pediste saltarla", "Você pediu para pular", "Vous avez demandé à le passer", "Du willst ihn überspringen", "Hai chiesto di saltarlo", "Geçilmesini istedin", "Kamu minta dilewati", "आपने इसे छोड़ने को कहा", "スキップを希望しました", "건너뛰기를 요청했어요"],
+    ["{0} of {1} want to skip it.", "{0} de {1} quieren saltarla.", "{0} de {1} querem pular.", "{0} sur {1} veulent le passer.", "{0} von {1} wollen ihn überspringen.", "{0} su {1} vogliono saltarlo.", "{1} kişiden {0} kişi geçmek istiyor.", "{0} dari {1} mau melewatinya.", "{1} में से {0} इसे छोड़ना चाहते हैं।", "{1}人中{0}人がスキップしたがっています。", "{1}명 중 {0}명이 건너뛰고 싶어 해요."],
+    ["The host is keeping this one on.", "El anfitrión deja esta puesta.", "O anfitrião vai deixar esta tocando.", "L’hôte garde celui-ci.", "Der Gastgeber lässt den hier laufen.", "L’host tiene questo.", "Ev sahibi bunu çalmaya devam ediyor.", "Tuan rumah tetap memutar yang ini.", "होस्ट इसे चलने दे रहे हैं।", "ホストはこの曲を流し続けます。", "호스트가 이 곡은 계속 틀어요."],
+    ["The party starts in {0}", "La fiesta empieza en {0}", "A festa começa em {0}", "La soirée commence dans {0}", "Die Party beginnt in {0}", "La festa inizia tra {0}", "Parti {0} sonra başlıyor", "Pesta dimulai dalam {0}", "पार्टी {0} में शुरू होगी", "パーティー開始まで{0}", "파티 시작까지 {0}"],
   ];
   if (lang !== 'en') for (const row of LIVE_WORDS) said.set(row[0], row[1 + LANG_CODES.indexOf(lang)]);
   let english = lang === 'en';
@@ -478,10 +488,12 @@
       const from = previews ? 0 : start;
       if (loaded && !loaded.used && loaded.id === id && loaded.from === from) return;
       loaded = { id, from, at: performance.now(), used: false };
+      p.cued = id;
       c.loadEntity(`spotify:track:${id}`, false, from);
     };
     // length is the song's own, in seconds, when it's known: it tells a preview from a short song
     p.play = async (id, start, end, length) => {
+      p.cued = id;
       const clip = p.clip = { id, uri: `spotify:track:${id}`, start, end, length: length || 0, armed: false, started: false, done: false, prev: null, timer: null };
       p.preview = false;
       return begin(clip);
@@ -566,15 +578,18 @@
     findCache.set(key, songs);
     return { songs };
   }
-  // Where a song is best, or a guess when that takes longer than waitMs
-  async function bestPart(song, waitMs = 0) {
-    if (song.start != null && song.end != null) return { start: song.start, end: song.end };
-    const found = hookFor(song.id).then(k => (k && !k.tooMany ? { start: k.start, end: Math.min(k.end, k.start + PART_MAX) } : null)).catch(() => null);
+  // Where a song is best, or a guess when that takes longer than waitMs. clip: seconds of each song, in a
+  // room that plays the same length of every one (a party), from where its best part starts
+  async function bestPart(song, waitMs = 0, clip = 0) {
+    if (song.start != null && song.end != null) return { start: song.start, end: clip ? Math.min(song.end, song.start + clip) : song.end };
+    const found = hookFor(song.id).then(k => (k && !k.tooMany ? { start: k.start, end: clip ? k.start + clip : Math.min(k.end, k.start + PART_MAX) } : null)).catch(() => null);
     const k = await (waitMs ? Promise.race([found, wait(waitMs)]) : found);
     if (k) return k;
     const start = song.duration > 40 ? Math.round(song.duration * 0.3) : 0;   // where a first chorus usually is
-    return { start, end: start + PART_LEN };
+    return { start, end: start + (clip || PART_LEN) };
   }
+  // How long until a time: 4:32, or 1:04:32
+  const untilText = ms => { const t = Math.max(0, Math.ceil(ms / 1000)); return t >= 3600 ? `${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}` : formatTime(t); };
   const plain = t => String(t || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   function among(songs, text) {   // songs whose title and artist have every word typed
     const words = plain(text).split(' ').filter(Boolean);
@@ -971,6 +986,8 @@
       onNow.replaceChildren();
       onNow.hidden = !room.now;
       if (room.now) onNow.append(cover(room.now), h('span', '', tt('On now: {0}', [room.now.title, room.now.artist].filter(Boolean).join(', '))));
+      drawSkip();
+      drawStart();
       const waiting = room.songs.filter(s => s.asked), rest = room.songs.filter(s => !s.asked);
       for (const id of Object.keys(sent)) if (room.played.some(s => s.id === id) || (!room.more && !waiting.some(s => s.id === id))) delete sent[id];   // played, or taken off
       shutNote.hidden = room.open;
@@ -1002,6 +1019,36 @@
     let lateTimer = null;
     const putCovers = () => { for (const s of room.songs) if (!s.image && late[s.id]) s.image = late[s.id]; };
     function setRoom(next) { room = next; asOf = Date.now(); putCovers(); draw(); }
+    // At a party: a vote to skip the song that's on, and how long until it starts
+    const skipBox = h('div', 'lv-skip'), skipSays = set(h('span', 'lv-small'), { role: 'status' }), startSays = h('p', 'lv-on lv-starts');
+    let skipFor = null;   // the "at" of the song this person voted to skip
+    const skipBtn = button(tt('Skip this one'), 'lv-ask', async () => {
+      const on = room.now;
+      if (!on) return;
+      skipBtn.disabled = true;
+      const r = await postWorker('/live/send', { code: CODE, me: me.me, skip: true });
+      if (r.ok) { skipFor = on.at; room.now = { ...on, skips: r.data.skips, veto: r.data.kept }; } else say(r.data.error || tt(NO_NET), true);
+      drawSkip();
+    });
+    skipBox.append(skipBtn, skipSays);
+    function drawSkip() {
+      const on = room.now;
+      skipBox.hidden = !(on && room.skips);
+      if (skipBox.hidden) return;
+      if (skipBox.parentNode !== onNow) onNow.append(skipBox);
+      const mine = skipFor === on.at;
+      skipBtn.disabled = mine || !!on.veto;
+      skipBtn.textContent = mine ? tt('You asked to skip it') : tt('Skip this one');
+      skipSays.textContent = on.veto ? tt('The host is keeping this one on.') : on.skips ? tt('{0} of {1} want to skip it.', on.skips, room.skips) : '';
+    }
+    function drawStart() {
+      if (startSays.parentNode !== head) head.append(startSays);
+      const left = room.startAt ? room.startAt - (Date.now() + (room.time ? room.time - asOf : 0)) : 0;
+      startSays.hidden = !(left > 0 && !room.now && !room.playedAll);
+      if (!startSays.hidden) startSays.textContent = tt('The party starts in {0}', untilText(left));
+    }
+    setInterval(() => { if (room.startAt) drawStart(); }, 1000);
+    setInterval(() => { if ((room.skips || room.startAt) && document.visibilityState === 'visible') refresh(); }, 10000);   // a party moves on by itself
     async function refresh(asked1) {
       const r = await getWorker(`/live/room?code=${CODE}&rev=${room.rev}`);
       if (r.status === 404) return gonePage();
@@ -1228,7 +1275,8 @@
       else if (b.do === 'keep' && was >= 0) room.played[was].kept = b.on !== false;
       else if (b.do === 'drop') take();
       else if (b.do === 'back') { const s = take() || song; if (s) room.songs.push({ ...s, asked: s.fans > 0 || room.from !== 'list', pinned: false }); }
-      else if (b.do === 'set') for (const k of ['title', 'open', 'per', 'order', 'names', 'next', 'votes', 'color']) if (b[k] !== undefined) room[k] = b[k];
+      else if (b.do === 'set') for (const k of ['title', 'open', 'per', 'order', 'names', 'next', 'votes', 'color', 'clip', 'skips', 'startAt']) if (b[k] !== undefined) room[k] = b[k];
+      else if (b.do === 'veto' && room.now) room.now = { ...room.now, veto: b.on !== false };
     }
 
     // ---- what comes back
@@ -1250,7 +1298,28 @@
       } else if (!now && on && !on.over && !todo.length) { if (decks) decks[front].stop(); on = null; }
       draw();
       if (dry && settings.auto && upNow()) playNext();
+      skipIfAsked();
     }
+    // Enough guests asked to skip the song that's on, and the host isn't keeping it: the next one
+    let skipped = 0;
+    function skipIfAsked() {
+      const n = room.now;
+      if (!room.skips || !n || !on || on.over || on.old || n.id !== on.song.id || n.veto || (n.skips || 0) < room.skips || skipped === n.at) return;
+      if (settings.sound !== 'here' || !begun) return;
+      skipped = n.at;
+      say(`Skipped: ${n.skips} ${n.skips === 1 ? 'person' : 'people'} asked.`);
+      if (upNow()) playNext(); else stop();
+    }
+    // A party that starts at a time: this page starts it, once the host has pressed something on it
+    // (a page can't start a sound before that)
+    let armed = false;
+    function startDue() {
+      const left = room.startAt ? room.startAt - (Date.now() + skew) : 0;
+      if (!room.startAt || on || room.playedAll || left > 0) return;
+      if (settings.sound === 'here' && armed && upNow()) { act({ do: 'set', startAt: null }); playNext(); }
+      else if (!startDue.told) { startDue.told = true; say('It’s time. Press Play it to start the party.'); }
+    }
+    setInterval(() => { if (room.startAt) { startDue(); if (!on) drawNow(); } }, 1000);
     let polls = null, quietFor = 0;
     async function news(now) {
       clearTimeout(polls);
@@ -1278,7 +1347,7 @@
       dry = false;
       const mine = ++turn, score = tally();
       if (!given && song.start == null) nowState.textContent = 'Finding its best part…';
-      const part = given || await bestPart(song, 2500);
+      const part = given || await bestPart(song, 2500, room.clip || 0);
       if (mine !== turn) return;   // another one was started meanwhile
       on = { song, ...part, at: Date.now(), over: false };
       if (settings.sound === 'here') sound(song, part);
@@ -1297,7 +1366,7 @@
     }
     async function putNext(s) {
       if (room.songs.some(x => x.id === s.id && x.asked)) return act({ do: 'pin', track: s.id });
-      const part = await bestPart(s, 2500);
+      const part = await bestPart(s, 2500, room.clip || 0);
       return act({ do: 'add', track: s.id, start: part.start, end: part.end }, s);
     }
     function over() {   // the part has played
@@ -1329,7 +1398,7 @@
         const spot = h('div');
         ear.replaceChildren(spot);
         return player(spot, {
-          onChange: p => { if (i === front) { drawNow(); if (p.preview) preview.hidden = false; } },
+          onChange: p => { if (ears[i].classList.contains('is-empty') && p.cued) drawDecks(); if (i === front) { drawNow(); if (p.preview) preview.hidden = false; } },
           onEnd: () => { if (i === front && on) over(); },
         });
       });
@@ -1344,7 +1413,7 @@
       if (starting && !starting.started && !starting.done && on && !on.old) { cueing = setTimeout(() => cue(song), 1000); return; }   // one thing at a time
       const s = song && song.id ? song : upNow();
       if (!s) return;
-      bestPart(s).then(part => {
+      bestPart(s, 0, room.clip || 0).then(part => {
         const still = song && song.id ? true : upNow() && upNow().id === s.id;
         if (still) decks[1 - front].ready(s.id, settings.whole ? 0 : part.start);
       });
@@ -1371,14 +1440,16 @@
     barBox.append(clockBar);
     clock.append(clockFrom, barBox, clockTo);
     const pauseBtn = button('Pause', '', pauseOrGo), keepOn = button('Let it play on', '', () => { if (decks) decks[front].letPlay(); on.end = null; drawNow(); });
+    const nowSkips = h('p', 'lv-votes'), vetoBtn = button('Keep it on', '', () => act({ do: 'veto', on: !(room.now && room.now.veto) }));
+    const armBtn = button('Start by itself then', 'lv-go', () => { armed = true; makeDecks(); drawNow(); }), startNow = button('Start now', '', () => { act({ do: 'set', startAt: null }); playNext(); });
     const starBtn = button('Keep', 'lv-star', () => { if (on) star(on.song.id); }), stopBtn = button('Stop', '', stop);
     const nowKeys = h('div', 'lv-keys');
-    nowKeys.append(pauseBtn, keepOn, starBtn, stopBtn);
+    nowKeys.append(armBtn, startNow, pauseBtn, keepOn, vetoBtn, starBtn, stopBtn);
     const nowWords = h('div', 'lv-deck-words');
     nowWords.append(nowTitle, nowArtist, nowBy);
     const nowRow = h('div', 'lv-deck-row');
     nowRow.append(nowArt, nowWords);
-    nowBox.append(nowState, nowRow, clock, nowVotes, nowKeys);
+    nowBox.append(nowState, nowRow, clock, nowVotes, nowSkips, nowKeys);
     const nextState = h('p', 'lv-state'), nextArt = h('div', 'lv-art'), nextTitle = h('h3'), nextArtist = h('p', 'lv-a'), nextBy = h('p', 'lv-by'), nextBtn = button('Play the next one', 'lv-go', playNext), skipBtn = button('Skip it', '', () => { const s = upNow(); if (s) drop(s); });
     const nextKeys = h('div', 'lv-keys'), nextWords = h('div', 'lv-deck-words'), nextRow = h('div', 'lv-deck-row');
     nextKeys.append(nextBtn, skipBtn);
@@ -1457,6 +1528,19 @@
     const lengthPick = choice('What plays', [['part', 'The part people picked'], ['whole', 'The whole song']], settings.whole ? 'whole' : 'part', v => { change({ whole: v === 'whole' }); cue(); draw(); });
     const lengthRow = setRow('What plays', lengthPick);
     const autoBox = yesNo('Play the next one by itself', () => settings.auto, v => { change({ auto: v }); if (v && begun && on && on.over) over(); });
+    const clipPick = choice('How long each song plays', [['', 'The part people picked'], [15, '15 seconds'], [22, '22 seconds'], [30, '30 seconds']], room.clip || '',
+      v => { act({ do: 'set', clip: v === '' ? null : Number(v) }); cue(); });
+    const skipPick = choice('Skip votes', [[0, 'Off'], [2, '2'], [3, '3'], [5, '5'], [10, '10']], room.skips || 0, v => act({ do: 'set', skips: Number(v) }));
+    const startBox = set(document.createElement('input'), { type: 'time', 'aria-label': 'Start at' });
+    const startSet = button('Set', '', () => {
+      if (!startBox.value) return act({ do: 'set', startAt: null });
+      const [hh, mm] = startBox.value.split(':').map(Number), d = new Date();
+      d.setHours(hh, mm, 0, 0);
+      if (d.getTime() < Date.now() + 30000) d.setDate(d.getDate() + 1);
+      act({ do: 'set', startAt: d.getTime() + skew });   // in the Worker's time
+    });
+    const startRow = h('div', 'lv-start-row');
+    startRow.append(startBox, startSet, button('No start time', '', () => { startBox.value = ''; act({ do: 'set', startAt: null }); }));
     const perPick = choice('Songs each person can have in line', [1, 3, 5, 10].map(n => [n, String(n)]), room.per, n => act({ do: 'set', per: n }));
     const showNames = yesNo('Show who asked for a song', () => room.names, v => act({ do: 'set', names: v })), showNext = yesNo('Show the next song', () => room.next, v => act({ do: 'set', next: v }));
     const inks = h('div', 'lv-inks');
@@ -1542,7 +1626,10 @@
       sure('Start over', 'Press again to clear everything', () => { if (decks) decks[front].stop(); on = null; act({ do: 'clear', what: 'all' }); }),
       sure('End the room', 'Press again to delete the room', async () => { if (decks) for (const d of decks) d.stop(); if (chat) chat.stop(); clearTimeout(polls); await act({ do: 'end' }); keepFor(ROOMS_KEY, CODE, null); location.assign('/live'); }));
     const panelCols = h('div', 'lv-panel-cols'), left = h('div'), right = h('div');
-    left.append(titleRow, soundRow, lengthRow, setRow('After each song', autoBox), setRow('Songs each person can have in line', perPick));
+    left.append(titleRow, soundRow, lengthRow, setRow('After each song', autoBox), setRow('Songs each person can have in line', perPick),
+      setRow('How long each song plays', clipPick, 'From where its best part starts. The part people picked plays as they picked it, up to this.'),
+      setRow('Skip votes', skipPick, 'Guests press Skip on their phones. This many, and the song that’s on goes, unless you press Keep it on.'),
+      setRow('Start at', startRow, 'Guests see how long until it starts. Press Start by itself then, and this page starts it.'));
     right.append(screenRow, twitch, setRow('Clean up', ends, 'Starting over keeps the link and your list, and takes out everything people sent.'));
     panelCols.append(left, right);
     panel.append(panelCols);
@@ -1579,7 +1666,10 @@
     function drawNet() { net.textContent = offline > 1 ? 'No connection. This page keeps going and catches up when it’s back.' : ''; net.hidden = offline < 2; }
     function drawDecks() {
       const here = settings.sound === 'here' && !!decks;
-      ears.forEach((ear, i) => { ear.hidden = !here; ear.className = `lv-ear ${i === front ? 'is-now' : 'is-next'}`; });
+      ears.forEach((ear, i) => {
+        ear.hidden = !here;
+        ear.className = `lv-ear ${i === front ? 'is-now' : 'is-next'}${here && !decks[i].cued ? ' is-empty' : ''}`;   // nothing in it yet: folded away
+      });
       deckBox.classList.toggle('with-ears', here);
     }
     const setArt = (box, song) => { const src = song && song.image; if (box.dataset.src !== String(src)) { box.dataset.src = String(src); box.replaceChildren(cover(song || {})); } };
@@ -1587,7 +1677,11 @@
       const p = decks && decks[front], here = settings.sound === 'here', playing = on && !on.over && !on.old, live = here && p && p.clip && !p.clip.done;
       nowBox.classList.toggle('idle', !on);
       nowState.textContent = !on ? 'Nothing is on' : on.old ? 'Was on' : on.over ? 'Just played' : here && live && p.clip.started && !p.playing ? 'Paused' : 'On now';
-      nowTitle.textContent = on ? on.song.title : room.songs.length ? 'Play the first one when you’re ready' : 'Share the code to get songs in';
+      const until = !on && room.startAt ? room.startAt - (Date.now() + skew) : 0;
+      nowTitle.textContent = on ? on.song.title : until > 0 ? `Starts in ${untilText(until)}` : room.songs.length ? 'Play the first one when you’re ready' : 'Share the code to get songs in';
+      armBtn.hidden = !(until > 0) || armed || settings.sound !== 'here';
+      startNow.hidden = !(until > 0);
+      if (until > 0) nowState.textContent = armed ? `It starts by itself at ${new Date(room.startAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Leave this page open.` : 'Press Start by itself then, and leave this page open.';
       nowArtist.textContent = on ? on.song.artist || '' : '';
       nowBy.textContent = on ? askedBy(on.song) : '';
       setArt(nowArt, on && on.song);
@@ -1605,6 +1699,10 @@
       const [w, l] = votes.count();
       nowVotes.hidden = !(on && room.votes && room.chat) || (on.over && !(w + l));
       nowVotes.textContent = w + l ? `${Math.round(w / (w + l) * 100)}% W from ${w + l} ${w + l === 1 ? 'vote' : 'votes'} in the chat` : 'Waiting for W or L in the chat';
+      const sk = on && room.now && room.now.id === on.song.id ? room.now : null;
+      nowSkips.hidden = vetoBtn.hidden = !(room.skips && sk && playing);
+      nowSkips.textContent = !sk ? '' : sk.veto ? `You’re keeping it on. ${sk.skips || 0} of ${room.skips} asked to skip it.` : `${sk.skips || 0} of ${room.skips} skip votes`;
+      vetoBtn.textContent = sk && sk.veto ? 'Let the votes skip it' : 'Keep it on';
       tick();
     }
     function tick() {
@@ -1717,6 +1815,8 @@
       root.classList.toggle('empty', !room.songs.length && !room.played.length);
       soundPick.put(settings.sound);
       perPick.put(room.per);
+      clipPick.put(room.clip || '');
+      skipPick.put(room.skips || 0);
       lengthRow.hidden = settings.sound !== 'here';
       for (const b of [autoBox, showNames, showNext, votesBox]) b.show();
       showInk();
@@ -1740,6 +1840,12 @@
     draw();
     warm();
     polls = setTimeout(news, POLL_MS);
+    // Opened in one tap from a list (?start=1): the first song starts by itself. A browser that wants a
+    // tap on this page first leaves it to Play it, which is right there.
+    if (query.get('start') === '1') {
+      history.replaceState(null, '', location.pathname + location.hash);
+      if (settings.sound === 'here' && !on && upNow()) playNext();
+    }
   }
 
   // ---- /live/<code>/screen: what's on, for a stage, a TV or OBS ------------------------------------------
@@ -1754,9 +1860,12 @@
     const votes = ballot(), voted = calmly(() => drawVotes());
     stayAwake();
 
+    let seenAt = Date.now();
+    setInterval(() => { if (room && room.startAt && !room.now) words(); }, 1000);
     function put(next) {
       const before = room, on = next.now ? `${next.now.id}@${next.now.at}` : '';
       room = next;
+      seenAt = Date.now();
       document.title = room.title;
       // who just asked for something, for a few seconds: people see their name go up
       const count = new Map(room.songs.filter(s => s.asked).map(s => [s.id, s]));
@@ -1823,9 +1932,11 @@
       if (!sheet) return;
       const on = room.now, next = room.songs[0];
       const count = room.songs.filter(s => s.asked).length + room.more;
-      sheet.by.textContent = on ? askedBy(room.names ? on : { fans: on.fans })
+      const left = !on && room.startAt && !room.playedAll ? room.startAt - (Date.now() + (room.time ? room.time - seenAt : 0)) : 0;
+      sheet.by.textContent = on ? askedBy(room.names ? on : { fans: on.fans }) : left > 0 ? tt('The party starts in {0}', untilText(left))
         : !room.open ? tt('This room isn’t taking songs right now.') : count ? (count === 1 ? tt('1 song in line') : tt('{0} songs in line', count)) : '';
-      sheet.more.textContent = news || (on && room.next && next ? tt('Next: {0}', [posterTitle(next.title), next.artist].filter(Boolean).join(', ')) : '');
+      sheet.more.textContent = news || (on && room.skips && on.skips && !on.veto ? tt('{0} of {1} want to skip it.', on.skips, room.skips) : '')
+        || (on && room.next && next ? tt('Next: {0}', [posterTitle(next.title), next.artist].filter(Boolean).join(', ')) : '');
       sheet.send.hidden = !room.open;
       drawVotes();
     }
@@ -1902,6 +2013,7 @@
   .lv-by strong { color: #fff; font-weight: 600; }
   .lv-time, .lv-len, .lv-clock { font-variant-numeric: tabular-nums; }
   .lv-ear { min-height: 80px; border-radius: 12px; overflow: hidden; background: #181818; }
+  .lv-ear.is-empty { min-height: 0; height: 0; margin: 0 !important; }
   .lv-ear iframe { display: block; }
 
   /* a box to type a song in, and what it finds */
@@ -1948,6 +2060,13 @@
   .lv-ticket { padding: 18px 18px 16px; border-radius: 10px; background: var(--ground); color: var(--ink); }
   .lv-on { display: flex; align-items: center; gap: 11px; margin: 14px 0 0 !important; font-weight: 600; font-size: 0.95rem; line-height: 1.35; }
   .lv-on .lv-cover { width: 40px; height: 40px; }
+  .lv-on { flex-wrap: wrap; }
+  .lv-skip { flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+  .lv-skip[hidden] { display: none; }
+  .lv .lv-skip button { background: var(--ink); color: var(--ground); border: 0; padding: 10px 16px; }
+  .lv .lv-skip button:hover { background: var(--ink); filter: brightness(1.08); }
+  .lv-skip .lv-small { color: inherit; opacity: 0.88; }
+  .lv-starts { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
   .lv-done { margin: 14px 0 0 !important; padding: 11px 14px; border-radius: 8px; background: #12331f; color: #bdf5cf; font-size: 0.95rem; }
   .lv-done.bad { background: #3a1d18; color: #ffc4b8; }
   .lv-preview { margin: 0 0 12px !important; color: var(--soft); font-size: 0.9rem; }
@@ -2161,10 +2280,15 @@
   const style = document.createElement('style');
   style.textContent = CSS;
   document.head.append(style);
-  const liveLink = document.querySelector('.top-live');
+  const onParty = /^\/party(\/|$)/i.test(location.pathname), liveLink = document.querySelector(onParty ? '.top-party' : '.top-live');
   if (liveLink && !CODE) liveLink.setAttribute('aria-current', 'page');
   const handed = location.hash.match(/^#host=([A-Za-z0-9_-]{20,100})$/);
-  if (at[1] === 'none') { root.className = 'lv'; gonePage(); }
+  if (onParty) {
+    liveKind = 'party';
+    window.SpotikyLive = { root, tt, button, anchor, set, cover, choice, poster, paint, colorOf, POSTERS, qrPicture, player, bestPart, keepFor, kept, ROOMS_KEY, wait, NO_NET, typeReady, calm, untilText };
+    const add = src => new Promise((done, failed) => { const sc = document.createElement('script'); sc.src = src; sc.onload = done; sc.onerror = failed; document.head.append(sc); });
+    add(PARTY_CORE_JS).then(() => add(PARTY_JS)).catch(() => { root.textContent = "Couldn't load this page. Check your connection and reload."; });
+  } else if (at[1] === 'none') { root.className = 'lv'; gonePage(); }
   else if (!CODE) homePage();
   else if (at[2]) screenPage();
   else {

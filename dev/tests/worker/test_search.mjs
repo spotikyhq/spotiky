@@ -69,8 +69,8 @@ console.log('### By way of Spotify');
 let env = await newEnv({ SPOTIFY_SEARCH_ID: CLIENT, SPOTIFY_SEARCH_SECRET: SECRET });
 let [st, d, h] = await find(env, 'blinding lights');
 check(st === 200 && d.via === 'spotify' && names(d) === 'Blinding Lights / Blinding Lights - Remix', `a song by its name: ${names(d)}`);
-check(JSON.stringify(d.songs[1]) === JSON.stringify({ id: tid(2), title: 'Blinding Lights - Remix', artist: 'The Weeknd, ROSALÍA', image: cover(2, 'mid'), thumb: cover(2, 'small'), duration: 201 }),
-  'each with its ID, name, artists, cover (and a small one for the list) and length');
+check(JSON.stringify(d.songs[1]) === JSON.stringify({ id: tid(2), title: 'Blinding Lights - Remix', artist: 'The Weeknd, ROSALÍA', image: cover(2, 'mid'), thumb: cover(2, 'small'), duration: 201, explicit: null, artistId: null }),
+  'each with its ID, name, artists, cover (and a small one for the list), length, and whether it’s explicit (Spotify didn’t say)');
 check(calls.search.length === 1 && calls.search[0].q === 'blinding lights' && calls.search[0].market === 'US' && calls.search[0].limit === '8', 'one question to Spotify, for 8 songs, in the visitor’s market (US when unknown)');
 check(h.get('Cache-Control') === 'public, max-age=300', 'the browser keeps the answer five minutes');
 [st, d] = await find(env, '  Blinding   LIGHTS ');
