@@ -39,6 +39,7 @@
 // Real charts: spotiky.com/charts/<country> (see "Real charts"). scheduled() keeps them up to date
 //   GET  /charts?place=ca                      a country's charts (or world's), with the top of each
 //   GET  /chart?place=ca&chart=apple           a whole chart, each song with how far it moved
+//   GET  /chart?place=ca&genre=hip-hop&chart=itunes   one of a genre's charts, or without chart its main one
 // Podcasts: an episode's ID works wherever a song's does (see "Podcasts")
 //   GET  /episode?id=ID                        its chapters, and the part Spotify plays as its highlight
 //   GET  /spotify/list?type=show&id=ID         a podcast's newest episodes
@@ -373,6 +374,8 @@ const SCHEMA = [
   // ("began"), "seen" every song it has had
   `CREATE TABLE IF NOT EXISTS charts (key TEXT PRIMARY KEY, items TEXT, base TEXT, base_at INTEGER, seen TEXT, began INTEGER, changed INTEGER,
      checked INTEGER, tried INTEGER NOT NULL, asked INTEGER, pending INTEGER, edition TEXT, cover TEXT)`,
+  // Apple's genre numbers for a song, by its name ("18,34")
+  `CREATE TABLE IF NOT EXISTS song_labels (key TEXT PRIMARY KEY, labels TEXT NOT NULL)`,
   // An artist's ten most played songs on Spotify (GET /spotify/hits)
   `CREATE TABLE IF NOT EXISTS artist_tops (artist TEXT PRIMARY KEY, tracks TEXT NOT NULL, at INTEGER NOT NULL)`,
 ];
@@ -2678,18 +2681,9 @@ const TAG_SONGS = 50;                  // asked of Last.fm; the ones found on Sp
 const GENRE_BUILDS_PER_HOUR = 30;      // new charts one visitor can have built in an hour
 const GENRE_CACHE = { "Cache-Control": "public, max-age=900" };
 
-// Apple's music genres people look for, grouped for the charts page: [address name, Apple's name,
-// Apple's genre ID, group]. IDs from itunes.apple.com/WebObjects/MZStoreServices.woa/ws/genres?id=34
-const ITUNES_GENRES = [
-  ["pop", "Pop", 14, "Pop and rock"], ["alternative", "Alternative", 20, "Pop and rock"], ["indie-pop", "Indie Pop", 100020, "Pop and rock"], ["indie-rock", "Indie Rock", 1004, "Pop and rock"], ["rock", "Rock", 21, "Pop and rock"], ["hard-rock", "Hard Rock", 1152, "Pop and rock"], ["metal", "Metal", 1153, "Pop and rock"], ["emo", "Emo", 100018, "Pop and rock"], ["singer-songwriter", "Singer/Songwriter", 10, "Pop and rock"],
-  ["hip-hop", "Hip-Hop/Rap", 18, "Hip-hop and R&B"], ["rnb", "R&B/Soul", 15, "Hip-hop and R&B"], ["soul", "Soul", 1143, "Hip-hop and R&B"], ["funk", "Funk", 1139, "Hip-hop and R&B"],
-  ["dance", "Dance", 17, "Dance and electronic"], ["electronic", "Electronic", 7, "Dance and electronic"], ["house", "House", 1048, "Dance and electronic"], ["techno", "Techno", 1050, "Dance and electronic"], ["drum-and-bass", "Drum & Bass", 1049, "Dance and electronic"], ["dubstep", "Dubstep", 100014, "Dance and electronic"], ["trance", "Trance", 1051, "Dance and electronic"], ["ambient", "Ambient", 1056, "Dance and electronic"],
-  ["k-pop", "K-Pop", 51, "Asia"], ["j-pop", "J-Pop", 27, "Asia"], ["anime", "Anime", 29, "Asia"], ["c-pop", "C-Pop", 1250, "Asia"], ["bollywood", "Bollywood", 1263, "Asia"], ["indian-pop", "Indian Pop", 1185, "Asia"],
-  ["latin", "Latin", 12, "Latin"], ["urbano-latino", "Urbano Latino", 1119, "Latin"], ["pop-latino", "Pop Latino", 1117, "Latin"], ["musica-mexicana", "Música Mexicana", 1123, "Latin"], ["brazilian", "Brazilian", 1122, "Latin"],
-  ["afrobeats", "Afrobeats", 100051, "Africa and the Middle East"], ["amapiano", "Amapiano", 42, "Africa and the Middle East"], ["african", "African", 1203, "Africa and the Middle East"], ["arabic", "Arabic", 1197, "Africa and the Middle East"], ["turkish", "Turkish", 1300, "Africa and the Middle East"],
-  ["french-pop", "French Pop", 50000064, "Europe"], ["german-pop", "German Pop", 50000066, "Europe"],
-  ["country", "Country", 6, "More"], ["reggae", "Reggae", 24, "More"], ["jazz", "Jazz", 11, "More"], ["blues", "Blues", 2, "More"], ["classical", "Classical", 5, "More"], ["soundtrack", "Soundtrack", 16, "More"], ["video-game", "Video Game", 100032, "More"], ["disney", "Disney", 50000063, "More"], ["christian", "Christian", 22, "More"], ["holiday", "Holiday", 8, "More"], ["kids", "Children’s Music", 4, "More"],
-];
+const GENRE_CHARTS = /*GENRE_CHARTS*/;   // charts/genres.json
+// Apple's genres that have an iTunes chart: [address name, name, Apple's genre ID, group]
+const ITUNES_GENRES = GENRE_CHARTS.genres.filter(g => g.itunes).map(g => [g.slug, g.name, g.itunes, g.group]);
 const itunesGenre = slug => ITUNES_GENRES.find(g => g[0] === slug) || null;
 const COUNTRY_RE = /^[a-z]{2}$/;
 
@@ -2702,7 +2696,7 @@ function genreTag(raw) {
 async function genreStatus({ env }) {
   const search = spotifySearchOn(env) ? (await spotifySearchState(env)) : "off";
   const played = env.DB ? await env.DB.prepare("SELECT 1 AS yes FROM play_days WHERE day >= ? AND ctx != 'trending' LIMIT 1").bind(dayOf(Date.now() - 35 * DAY)).first() : null;
-  return json({ genres: ITUNES_GENRES.map(([slug, name, , group]) => ({ slug, name, group })), tags: !!env.LASTFM_KEY, search, trending: !!played },
+  return json({ genres: GENRE_CHARTS.genres.map(({ slug, name, group }) => ({ slug, name, group })), tags: !!env.LASTFM_KEY, search, trending: !!played },
     200, { "Cache-Control": "public, max-age=300" });
 }
 
@@ -2860,7 +2854,7 @@ function chartFrom(name, songs, ids, extra) {
 const SPOTIFY_CHARTS = /*SPOTIFY_CHARTS*/;
 const OFFICIAL_CHARTS = /*OFFICIAL_CHARTS*/;
 const APPLE_FEED = place => `https://rss.marketingtools.apple.com/api/v2/${place}/music/most-played/100/songs.json`;
-const ITUNES_ALL = place => `https://itunes.apple.com/${place}/rss/topsongs/limit=100/json`;
+const ITUNES_ALL = (place, genre = null) => `https://itunes.apple.com/${place}/rss/topsongs/limit=100/${genre ? `genre=${genre}/` : ""}json`;
 const CHART_PLACES = new Map([["world", "Worldwide"], ...SPOTIFY_CHARTS.countries.map(c => [c.code, c.name])]);
 const CHART_SEARCHES = 28;                                   // Spotify searches one read may make
 const CHART_FRESH = { day: 3 * HOUR, week: 6 * HOUR };       // read again, when someone opens it
@@ -2880,7 +2874,7 @@ function chartsOf(place) {
     ...(place === "world" ? [] : [{ slug: "apple", name: "Apple Music Top 100", by: "Apple Music", every: "day", size: 100, link: `https://music.apple.com/${place}/new/top-charts/songs` }]),
     ...OFFICIAL_CHARTS.charts.filter(c => c.place === place).map(c => ({ slug: c.slug, name: c.name, by: c.by, every: "week", list: c.id, size: c.size, link: c.link, official: true })),
     { slug: "spotify-week", name: "Spotify Top Songs", by: "Spotify", every: "week", list: sp.weekly, size: 50, link: page(sp.weekly) },
-    ...(place === "world" || sp.itunes === false ? [] : [{ slug: "itunes", name: "iTunes Top 100", by: "iTunes Store", every: "day", size: 100, link: "https://www.apple.com/itunes/" }]),
+    ...(place === "world" || sp.itunes === false ? [] : [{ slug: "itunes", name: "iTunes Top 100", by: "iTunes", every: "day", size: 100, link: "https://www.apple.com/itunes/" }]),
   ].filter(c => c.list || !("list" in c));
   const own = list.find(c => c.official), of = list.filter(c => c.slug === "spotify" || c.slug === "apple" || c === own);
   return of.length > 1 ? [{ slug: "all", name: "Every chart in one", by: "Spotiky", every: "day", of: of.map(c => c.slug), from: of.map(({ slug, by }) => ({ slug, by })), size: ALL_SONGS }, ...list] : list;
@@ -2896,18 +2890,33 @@ async function readChart(place, def, env) {
     const dated = def.official && String(e.name || "").match(/\b\d{1,2}\.\d{1,2}\.\d{4}\b|\b(?:week|vecka|woche)\s*\d{1,2}(?:\s*\/\s*\d{4})?/i);
     return { songs, edition: dated ? dated[0] : null, pending: false };
   }
-  const itunes = def.slug === "itunes";
-  const res = await fetch(itunes ? ITUNES_ALL(place) : APPLE_FEED(place), { headers: { "User-Agent": LRCLIB_AGENT } });
+  const itunes = def.slug !== "apple";
+  const res = await fetch(itunes ? ITUNES_ALL(place, def.itunes) : APPLE_FEED(place), { headers: { "User-Agent": LRCLIB_AGENT } });
   if (!res.ok) throw new Error(`Apple said ${res.status}`);
   const feed = ((await res.json().catch(() => null)) || {}).feed || {};
   const cut = v => String(v || "").trim().slice(0, 200), label = (o, k) => cut(o && o[k] && o[k].label);
   const raw = itunes ? feed.entry : feed.results;
   const songs = (Array.isArray(raw) ? raw : raw ? [raw] : []).slice(0, 100)
-    .map(e => (itunes ? { title: label(e, "im:name"), artist: label(e, "im:artist") } : { title: cut(e && e.name), artist: cut(e && e.artistName) })).filter(s => s.title && s.artist);
+    .map(e => (itunes ? { title: label(e, "im:name"), artist: label(e, "im:artist"), labels: [(((e && e.category) || {}).attributes || {})["im:id"], def.itunes] }
+      : { title: cut(e && e.name), artist: cut(e && e.artistName), labels: (Array.isArray(e && e.genres) ? e.genres : []).map(g => g && g.genreId) })).filter(s => s.title && s.artist);
   if (!songs.length) return { songs, edition: null, pending: false };
+  await keepLabels(env.DB, songs);
   const { ids, pending } = await matchSongs(songs, env, place, CHART_SEARCHES);
   const used = new Set();
-  return { songs: songs.map((s, i) => { const id = ids[i] && !used.has(ids[i]) ? ids[i] : null; if (id) used.add(id); return { id, ...s }; }), edition: null, pending };
+  return { songs: songs.map((s, i) => { const id = ids[i] && !used.has(ids[i]) ? ids[i] : null; if (id) used.add(id); return { id, title: s.title, artist: s.artist }; }), edition: null, pending };
+}
+
+// Apple's genres for a song, by its name: what puts a song from any chart in a genre's. 34 is "Music".
+const labelsOf = async (db, keys) => new Map(((await db.prepare("SELECT key, labels FROM song_labels WHERE key IN (SELECT value FROM json_each(?))")
+  .bind(JSON.stringify([...new Set(keys.map(k => k.replace(/#\d+$/, "")))])).all()).results || []).map(r => [r.key, r.labels.split(",").map(Number)]));
+async function keepLabels(db, songs) {
+  const known = await labelsOf(db, songs.map(songKey)), fresh = new Map();
+  for (const s of songs) {
+    const k = songKey(s), had = fresh.get(k) || known.get(k) || [], now = [...new Set([...had, ...s.labels.map(Number).filter(n => n > 0 && n !== 34)])];
+    if (now.length > had.length) fresh.set(k, now.slice(0, 12));
+  }
+  const writes = [...fresh].map(([k, l]) => db.prepare("INSERT INTO song_labels (key, labels) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET labels = excluded.labels").bind(k, l.join(",")));
+  if (writes.length) await db.batch(writes);
 }
 
 // One name for a song whatever chart it's on; a second version of it on the same chart gets a number
@@ -2943,12 +2952,13 @@ const chartRows = async (db, place, slugs) => new Map(((await db.prepare(`SELECT
   .bind(...slugs.map(s => `${place}:${s}`)).all()).results || []).map(r => [r.key.split(":")[1], r]));
 
 // Reads one chart and keeps it. The row as it is now, or as it was when the chart can't be read.
-async function refreshChart(env, place, def, now = Date.now()) {
-  const db = env.DB, key = `${place}:${def.slug}`;
+async function refreshChart(env, place, def, now = Date.now(), given = null) {
+  const db = env.DB, key = def.key || `${place}:${def.slug}`;
   const old = await db.prepare("SELECT * FROM charts WHERE key = ?").bind(key).first();
   let read = null;
   try {
-    if (def.of) {
+    if (given) read = { songs: given, edition: null, pending: false };
+    else if (def.of) {
       const rows = await chartRows(db, place, def.of), had = def.of.filter(s => rows.has(s) && rows.get(s).items);
       if (had.length < 2) return old;
       read = { songs: combineCharts(had.map(slug => ({ slug, items: JSON.parse(rows.get(slug).items) }))), edition: null, pending: false };
@@ -2957,7 +2967,7 @@ async function refreshChart(env, place, def, now = Date.now()) {
     console.log(`Couldn't read the chart ${key}: ${err}`);
   }
   const was = old && old.items ? JSON.parse(old.items) : [];
-  if (!read || read.songs.length < Math.min(10, was.length || 1)) {
+  if (!read || read.songs.length < Math.min(def.all ? 1 : 10, was.length || 1)) {
     await db.prepare("INSERT INTO charts (key, tried) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET tried = excluded.tried").bind(key, now).run();
     return old;
   }
@@ -2991,7 +3001,7 @@ async function refreshChart(env, place, def, now = Date.now()) {
 async function refreshCharts(env, place, defs) {
   const all = chartsOf(place).find(d => d.of);
   for (const def of defs) await refreshChart(env, place, def);
-  if (all && defs.some(d => all.of.includes(d.slug))) await refreshChart(env, place, all);
+  if (all && defs.some(d => !d.key && all.of.includes(d.slug))) await refreshChart(env, place, all);
 }
 
 const chartLate = (row, def, now, keep) => !row || !row.items || now - row.checked > (row.pending ? Math.min(keep[def.every], ITUNES_RETRY) : keep[def.every]);
@@ -3002,10 +3012,10 @@ function chartOut(row) {
   const songs = JSON.parse(row.items), keys = chartKeys(songs), base = row.base ? new Map(JSON.parse(row.base).map((k, i) => [k, i + 1])) : null;
   const seen = JSON.parse(row.seen || "{}"), began = Math.floor(row.began / DAY);
   const move = (k, i) => (base.has(k) ? base.get(k) - (i + 1) : seen[k] && seen[k][0] < began ? "back" : "new");
-  const items = songs.map((s, i) => ({ rank: i + 1, id: s.id, title: s.title, artist: s.artist, ...(s.on ? { on: s.on } : {}), ...(base ? { move: move(keys[i], i) } : {}) }));
+  const items = songs.map((s, i) => ({ rank: i + 1, id: s.id, title: s.title, artist: s.artist, ...(s.on ? { on: s.on } : {}), ...(s.at ? { at: s.at } : {}), ...(base ? { move: move(keys[i], i) } : {}) }));
   return { top: items.slice(0, 3), items: items.filter(s => s.id), missing: items.filter(s => !s.id).map(({ rank, title, artist }) => ({ rank, title, artist })), total: songs.length };
 }
-const chartAbout = (def, row) => ({ slug: def.slug, name: def.name, by: def.by, every: def.every, size: def.size, link: def.link || null, official: !!def.official, of: def.from || null,
+const chartAbout = (def, row) => ({ slug: def.slug, name: def.name, by: def.by, every: def.every, size: def.size, link: def.link || null, official: !!def.official, picks: !!def.picks, of: def.from || null, in: def.in || null,
   ...(row && row.items ? { checked: row.checked, changed: row.changed, since: row.base ? row.base_at : null, edition: row.edition || null, cover: row.cover || null } : { loading: true }) });
 
 // Notes that people open these charts, at most every few hours: the ones they do are read more often
@@ -3030,12 +3040,13 @@ async function getCharts({ url, request, env, ctx }) {
     if (!has && row && !chartRested(row, now)) return { ...chartAbout(d, null), loading: false, down: true };   // just tried, and it couldn't be read
     return { ...chartAbout(d, row), ...(has ? { top: chartOut(row).top } : {}) };
   });
-  return json({ place, name: CHART_PLACES.get(place), charts }, 200, charts.some(c => c.loading) ? NO_STORE : CHARTS_CACHE);
+  return json({ place, name: CHART_PLACES.get(place), charts, genres: await genresOf(env.DB, defs, rows) }, 200, charts.some(c => c.loading) ? NO_STORE : CHARTS_CACHE);
 }
 
 // GET /chart?place=ca&chart=apple: the whole chart
 async function getChart({ url, request, env, ctx }) {
   if (!env.DB) return notSetUp();
+  if (url.searchParams.get("genre")) return getGenreChart({ url, request, env, ctx });
   const place = String(url.searchParams.get("place") || "").toLowerCase(), defs = chartsOf(place), def = defs.find(d => d.slug === url.searchParams.get("chart")), now = Date.now();
   if (!def) return json({ error: "Spotiky doesn't have that chart" }, 404);
   const rows = await chartRows(env.DB, place, defs.map(d => d.slug));
@@ -3058,6 +3069,101 @@ async function getChart({ url, request, env, ctx }) {
   return json({ place, placeName: CHART_PLACES.get(place), ...chartAbout(def, row), ...chartOut(row), charts: defs.map(({ slug, name }) => ({ slug, name })) }, 200, CHARTS_CACHE);
 }
 
+// ---- A genre's charts: spotiky.com/charts/genre/<genre>/<country>, and /<chart> for one of them
+// For each genre in charts/genres.json, in one country:
+// - itunes: the iTunes Store's chart of the genre
+// - spotify, apple and the official chart: the genre's songs on the country's own charts, in their order
+//   there. Apple says each song's genres (song_labels), which goes for the song wherever it is
+// - all: those as one, the way a country's charts are. Kept as a row, so songs can move
+// - playlists Spotify's editors, Shazam or Beatport keep for the genre. They're picks, not a ranking, so
+//   they aren't part of "all", and only what's new in them is marked
+const GENRES = new Map(GENRE_CHARTS.genres.map(g => [g.slug, g]));
+const GENRES_KEPT = new Set(["hip-hop", "pop", "rnb", "country", "rock", "alternative", "dance", "latin", "k-pop", "metal", "afrobeats"]);
+const GENRE_FEW = 5;                 // fewer songs than this isn't a chart
+const GENRE_JOINS = 10;              // and one with fewer than this has no say in "all": its first would count as much as a full chart's
+const PICKS_OLD = 60 * DAY;          // a playlist nobody has touched for this long isn't shown
+function genreDefs(place, genre) {
+  if (!genre || !CHART_PLACES.has(place)) return [];
+  const g = `g/${genre.slug}/`, page = id => `https://open.spotify.com/playlist/${id}`, own = chartsOf(place);
+  const store = own.some(c => c.slug === "itunes") && genre.itunes;
+  return [
+    { slug: "all", name: "Every chart in one", by: "Spotiky", every: "day", size: ALL_SONGS, all: true, key: `${place}:${g}all` },
+    ...(store ? [{ slug: "itunes", name: "iTunes Top 100", by: "iTunes", every: "day", size: 100, itunes: genre.itunes, key: `${place}:${g}itunes`, link: "https://www.apple.com/itunes/" }] : []),
+    ...(genre.apple.length ? own.filter((c, i) => c.slug === "spotify" || c.slug === "apple" || (c.official && own.findIndex(x => x.official) === i))
+      .map(c => ({ slug: c.slug, name: `On ${c.by}`, by: c.by, every: c.every, link: c.link, slice: true, in: { name: c.name, size: c.size } })) : []),
+    ...genre.lists.map(l => ({ slug: l.slug, name: l.name, by: l.by, every: "week", list: l.id, picks: true, key: `world:${g}${l.slug}`, link: page(l.id) })),
+  ];
+}
+const inGenre = (labels, genre) => !!labels && labels.some(n => genre.apple.includes(n));
+// The genre's songs on one of the country's charts, as a chart of its own: numbered among themselves, with
+// their place on the whole chart ("at")
+function genreSlice(row, genre, labels) {
+  const has = k => inGenre(labels.get(k.replace(/#\d+$/, "")), genre), songs = JSON.parse(row.items), keys = chartKeys(songs);
+  return { ...row, cover: null, items: JSON.stringify(songs.map(({ id, title, artist }, i) => ({ id, title, artist, at: i + 1 })).filter((s, i) => has(keys[i]))),
+    base: row.base ? JSON.stringify(JSON.parse(row.base).filter(has)) : null };
+}
+const rowKeys = rows => rows.filter(r => r && r.items).flatMap(r => [...chartKeys(JSON.parse(r.items)), ...(r.base ? JSON.parse(r.base) : [])]);
+
+// GET /chart?place=us&genre=hip-hop&chart=itunes: one chart of a genre, or without chart its main one
+async function getGenreChart({ url, request, env, ctx }) {
+  const db = env.DB, now = Date.now(), place = String(url.searchParams.get("place") || "").toLowerCase(), want = url.searchParams.get("chart") || "";
+  const genre = GENRES.get(String(url.searchParams.get("genre")).toLowerCase()), defs = genreDefs(place, genre);
+  if (!genre) return json({ error: "Spotiky has no charts for that genre", unknown: true }, 404);
+  if (!defs.length || (want && !defs.some(d => d.slug === want))) return json({ error: "Spotiky doesn't have that chart" }, 404);
+  const parents = chartsOf(place), keyOf = d => d.key || `${place}:${d.slug}`;
+  const load = async () => new Map(((await db.prepare("SELECT * FROM charts WHERE key IN (SELECT value FROM json_each(?))").bind(JSON.stringify(defs.map(keyOf))).all()).results || []).map(r => [r.key, r]));
+  let rows = await load();
+  // read what's asked for when it has never been: one chart, as each can take a lot of looking up
+  const real = d => (d.slice ? parents.find(p => p.slug === d.slug) : d), row = d => rows.get(keyOf(d)), has = d => !!(row(d) || {}).items;
+  const needed = want && want !== "all" ? defs.filter(d => d.slug === want) : [...defs.filter(d => d.itunes), ...defs.filter(d => d.slice), ...defs.filter(d => d.picks)];
+  const missing = needed.filter(d => !has(d) && chartRested(row(d), now)), old = needed.filter(d => has(d) && chartLate(row(d), d, now, CHART_FRESH) && chartRested(row(d), now));
+  if ((missing.length || old.length) && await allow(db, "charts:" + (await ipKey(request, env)), 120, HOUR)) {
+    for (const d of missing.slice(0, 3)) {   // the first that can be read
+      await refreshCharts(env, place, [real(d)]);
+      rows = await load();
+      if (has(d)) break;
+    }
+    if (old.length || missing.length > 1) await later(ctx, refreshCharts(env, place, [real(old[0] || missing[1])]));
+  }
+  const labels = genre.apple.length ? await labelsOf(db, rowKeys(defs.filter(d => d.slice).map(row))) : new Map();
+  const slices = new Map(defs.filter(d => d.slice && has(d)).map(d => [d.slug, genreSlice(row(d), genre, labels)]).filter(([, r]) => JSON.parse(r.items).length >= GENRE_FEW));
+  const rowOf = d => (d.slice ? slices.get(d.slug) : row(d)), ranked = defs.filter(d => (d.itunes && has(d)) || (slices.has(d.slug) && JSON.parse(rowOf(d).items).length >= GENRE_JOINS));
+  const all = defs.find(d => d.all), together = ranked.length > 1;
+  if (together && (!want || want === "all")) {
+    all.from = ranked.map(({ slug, by }) => ({ slug, by }));
+    const was = rows.get(all.key), newest = Math.max(...ranked.map(d => rowOf(d).checked));
+    if (!was || !was.items || newest > was.checked) rows.set(all.key, await refreshChart(env, place, all, now, combineCharts(ranked.map(d => ({ slug: d.slug, items: JSON.parse(rowOf(d).items) })))) || was);
+  }
+  const open = defs.filter(d => (d.all ? together : d.slice ? slices.has(d.slug) : d.itunes ? true : !has(d) || now - row(d).changed < PICKS_OLD));
+  const def = want ? defs.find(d => d.slug === want) : open.find(d => (d.slice ? true : has(d)));
+  const about = { place, placeName: CHART_PLACES.get(place), genre: { slug: genre.slug, name: genre.name, tag: env.LASTFM_KEY ? genre.tag : null }, charts: open.map(({ slug, name }) => ({ slug, name })) };
+  const shown = def && rowOf(def);
+  if (!shown || !shown.items) {
+    const few = def && def.slice && has(def), store = defs.find(d => d.itunes);
+    return json({ ...about, error: few ? `Fewer than ${GENRE_FEW} songs on the ${def.in.name} are ${genre.name} right now.` : `${def && !def.all ? `${def.by} isn't` : "The charts aren't"} answering right now. Try again in a few minutes.`,
+      ...(store && (!def || def.itunes) ? { ask: "apple", feed: ITUNES_ALL(place, genre.itunes) } : {}) }, few ? 404 : 503, NO_STORE);
+  }
+  await later(ctx, chartsAsked(db, [shown, ...defs.filter(d => d.itunes).map(row)].filter(r => r && r.key), now));
+  const out = chartOut(shown);
+  if (def.picks) for (const s of out.items) if (typeof s.move === "number") delete s.move;   // an order somebody likes isn't a ranking
+  return json({ ...about, ...chartAbout(def, shown), ...out }, 200, CHARTS_CACHE);
+}
+
+// The genres a country listens to most, for its charts page: how many of its chart's songs are each one's,
+// and the first of them
+async function genresOf(db, defs, rows) {
+  const def = ["apple", "spotify"].map(s => defs.find(d => d.slug === s)).find(d => d && (rows.get(d.slug) || {}).items);
+  if (!def) return [];
+  const row = rows.get(def.slug), labels = await labelsOf(db, rowKeys([row]));
+  const big = GENRE_CHARTS.genres.map(g => ({ g, songs: JSON.parse(genreSlice(row, g, labels).items) })).filter(x => x.songs.length >= 3).sort((a, b) => b.songs.length - a.songs.length);
+  // Pop in Korea is K-Pop: a genre that's mostly a smaller one here makes way for it
+  const shares = (a, b) => a.songs.filter(s => b.songs.some(x => x.at === s.at)).length;
+  const found = big.filter((x, i) => !big.some((y, j) => j > i && shares(x, y) >= 0.6 * x.songs.length)).slice(0, 8);
+  const ids = found.map(x => (x.songs.find(s => s.id) || {}).id).filter(Boolean);
+  const covers = new Map(ids.length ? ((await db.prepare("SELECT id, image FROM songs WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all()).results || []).map(r => [r.id, r.image]) : []);
+  return found.map(({ g, songs }) => { const top = songs.find(s => s.id) || songs[0]; return { slug: g.slug, name: g.name, count: songs.length, of: def.name, size: JSON.parse(row.items).length, top: { id: top.id, title: top.title, artist: top.artist }, cover: covers.get(top.id) || null }; });
+}
+
 // Every few minutes (wrangler.jsonc, "triggers"): the charts most overdue are read again
 async function keepCharts(env, now = Date.now(), most = 2) {
   if (!env.DB) return [];
@@ -3073,9 +3179,24 @@ async function keepCharts(env, now = Date.now(), most = 2) {
       if (lateness >= 1) late.push({ place, def, lateness });
     }
   }
+  // and genres' own charts: the ones people opened this week, every genre's playlists now and then, and the
+  // biggest genres' in a few big countries. New ones come after every country's charts.
+  const wanted = new Map();
+  for (const [key, row] of rows) if (key.includes(":g/") && row.asked && now - row.asked < 7 * DAY) wanted.set(key, 1);
+  for (const g of GENRE_CHARTS.genres) {
+    for (const l of g.lists) wanted.set(`world:g/${g.slug}/${l.slug}`, 1);
+    if (g.itunes && GENRES_KEPT.has(g.slug)) for (const place of ["us", "gb", "ca"]) wanted.set(`${place}:g/${g.slug}/itunes`, 1);
+  }
+  for (const key of wanted.keys()) {
+    const [place, slug] = key.split(":"), [, g, chart] = slug.split("/"), row = rows.get(key);
+    const def = genreDefs(place, GENRES.get(g)).find(d => d.key === key && !d.all);
+    if (!def || !chartRested(row, now)) continue;
+    const lateness = row && row.items ? (now - row.checked) / Math.min(CHART_ROUND[def.every], row.pending ? HOUR : Infinity) : 1.5;
+    if (lateness >= 1) late.push({ place, def, lateness });
+  }
   const next = late.sort((a, b) => b.lateness - a.lateness).slice(0, most);
   for (const { place, def } of next) await refreshCharts(env, place, [def]);
-  return next.map(n => `${n.place}:${n.def.slug}`);
+  return next.map(n => n.def.key || `${n.place}:${n.def.slug}`);
 }
 
 // ---- Finding songs on Spotify by name ------------------------------------------------------------
@@ -5126,7 +5247,11 @@ function pageRoute(url) {
   if (at) return { kind: "profile", handle: at[1].toLowerCase() };
   if (/^\/charts\/?$/i.test(path)) return { kind: "page", card: CHARTS_CARD };
   if (/^\/charts\/trending(\/|$)/i.test(path)) return { kind: "page", card: TRENDING_CARD };
-  const genre = path.match(/^\/charts\/genre\/([a-z0-9-]{1,40})(?:\/([a-z]{2}))?\/?$/i);
+  const genre = path.match(/^\/charts\/genre\/([a-z0-9-]{1,40})(?:\/(world|[a-z]{2})(?:\/([a-z0-9-]{2,30}))?)?\/?$/i);
+  if (genre && genre[2] && GENRES.has(genre[1].toLowerCase())) {
+    const g = GENRES.get(genre[1].toLowerCase()), place = genre[2].toLowerCase(), defs = genreDefs(place, g), def = defs.find(d => d.slug === (genre[3] || "").toLowerCase());
+    if (defs.length) return genre[3] && !def ? null : { kind: "place", place, genre: g, def: def || null };
+  }
   if (genre && itunesGenre(genre[1].toLowerCase())) return { kind: "genre", genre: itunesGenre(genre[1].toLowerCase()), country: (genre[2] || "").toLowerCase() };
   const tagged = path.match(/^\/charts\/(?:tag|genre)\/([^/]{1,120})\/?$/i);   // /charts/genre/<not an Apple genre> is a tag too
   if (tagged) {
@@ -5303,14 +5428,16 @@ async function spotifyListCard({ type, id }) {
 }
 
 // spotiky.com/charts/<country> and /charts/<country>/<chart>: the chart as last read, its top three named
-async function placeCard({ place, def }, db) {
-  const where = CHART_PLACES.get(place), defs = chartsOf(place), show = def || defs[0];
-  const row = db ? (await chartRows(db, place, [show.slug]).catch(() => new Map())).get(show.slug) : null;
+async function placeCard({ place, def, genre = null }, db) {
+  const where = CHART_PLACES.get(place), defs = genre ? genreDefs(place, genre) : chartsOf(place), show = def || defs[0];
+  const kept = async d => (db ? db.prepare("SELECT * FROM charts WHERE key = ? AND items IS NOT NULL").bind(d.key || `${place}:${d.slug}`).first().catch(() => null) : null);
+  let row = show.slice ? null : await kept(show);
+  if (genre && !row && !def) for (const d of defs.filter(x => x.itunes || x.picks).slice(0, 2)) row = row || await kept(d);
   const top = row && row.items ? JSON.parse(row.items).slice(0, 3).map((s, i) => `${i + 1}. ${s.title} – ${s.artist}`).join("\n") : "";
   return {
     type: "music.playlist",
-    title: def ? `${def.name}, ${place === "world" ? "worldwide" : where}` : place === "world" ? "The world’s charts" : `The charts in ${/^(United|Netherlands|Philippines|Czech R|Dominican R)/.test(where) ? "the " : ""}${where}`,
-    description: text(top, 300) || defs.filter(d => !d.of).map(d => d.name).join(" · "),
+    title: genre ? `${genre.name}${def && !def.all ? `: ${def.name}` : ""}, ${place === "world" ? "worldwide" : where}` : def ? `${def.name}, ${place === "world" ? "worldwide" : where}` : place === "world" ? "The world’s charts" : `The charts in ${/^(United|Netherlands|Philippines|Czech R|Dominican R)/.test(where) ? "the " : ""}${where}`,
+    description: text(top, 300) || defs.filter(d => !d.of && !d.all).map(d => d.name).join(" · "),
     image: row && row.cover ? { url: row.cover, alt: "Cover of the number one song" } : null,
     color: GREEN,
   };

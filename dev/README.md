@@ -354,8 +354,20 @@ then the genres, scenes and Spotiky's own. Every song in every chart starts at i
     day, and every few hours the ones people open. Nothing shows until there's something to compare with.
   - Not here: Shazam (it turns automated readers away) and YouTube Music (its charts need a Google API key).
     Spotify's Viral 50 stopped in October 2026; its genre charts are only on charts.spotify.com behind a login.
-  - `charts/spotify.json` and `charts/official.json` are copied into the Worker when it's built: build it after a change.
-- **By genre**: Apple's iTunes Store chart for 50 genres, in the country picked.
+  - `charts/spotify.json`, `charts/official.json` and `charts/genres.json` are copied into the Worker when it's built: build it after a change.
+- **By genre** (`/charts/genre/<genre>/<country>`, and `/<chart>` for one of its charts): 68 genres, `charts/genres.json`.
+  First come the ones a country listens to most: how many songs on its Apple Music Top 100 are each genre's. A genre has
+  - **iTunes**: the store's chart of the genre in that country, for the genres Apple has (`"itunes"`).
+  - **On Spotify, On Apple Music, On Billboard** (or the country's own): the genre's songs on the country's charts, in
+    their order there. Apple says each song's genres (`"apple"` lists the numbers that count). The table `song_labels`
+    keeps that by the song's name, so it goes for the song on any chart. Fewer than 5 songs isn't shown.
+  - **Every chart in one**: those together, as for a country. A chart with fewer than 10 of the genre's songs has no say.
+  - **Playlists** Spotify's editors, Shazam or Beatport keep on their own accounts (RapCaviar, mint, Hip-Hop Risers…):
+    picks, not rankings. They aren't part of the one above, and only show what's new in them. One nobody has changed for
+    60 days isn't shown. When adding one, check that it's the owner's own and that its first songs are recent.
+  - **Last.fm**: the genre's tag.
+  A genre Spotiky doesn't know opens as a Last.fm tag. `scheduled()` also keeps the playlists, 11 big genres' iTunes
+  charts in the US, UK and Canada, and any genre chart opened in the last week.
 - **Any scene**: Last.fm tags, for what Apple doesn't chart (nightcore, VTuber, phonk…).
 - **Trending on Spotiky**: what listeners here played most, shown once anything has been counted.
 - **From Spotiky**: charts researched by hand, below.

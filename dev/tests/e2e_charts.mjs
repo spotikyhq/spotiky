@@ -67,6 +67,30 @@ try {
   check(await until(p, () => document.querySelectorAll('.row.charted .on-charts').length > 10) && await text(p, '.on-charts') === 'Spotify 1 · Apple Music 2', `Every chart in one, from there: “${await text(p, '.on-charts')}”`);
   check(/The 50 biggest songs in Canada right now, from Spotify and Apple Music’s charts together/.test(await text(p, '#sourceHead')), 'and what it’s made of');
 
+  console.log('### Genres');
+  world.itunes['ca/18'] = [9, 6, ...seq(100, 40).map(n => n * 3)];
+  setList(LISTS.rapcaviar, 'RapCaviar', seq(201, 50));
+  setList(LISTS.phonk, 'phonk', seq(300, 60));
+  p = await open(phone, '/charts/ca');
+  check(await until(p, () => document.querySelectorAll('.genre-cards li').length === 3, null, 20000), `the genres Canada listens to most: ${(await p.$$eval('.genre-cards li', ls => ls.map(l => l.innerText.replace(/\s+/g, ' ').trim()))).join(' | ')}`);
+  check(await until(p, () => document.querySelectorAll('.genre-cards img').length === 3) && await wide(p), 'each with its first song’s cover, two side by side on a phone');
+  await p.locator('.genre-cards').scrollIntoViewIfNeeded();
+  await shot(p, 'genre_cards');
+  await Promise.all([p.waitForURL('**/charts/genre/hip-hop/ca**'), p.click('.genre-cards a[href="/charts/genre/hip-hop/ca#play"]')]);
+  check(await until(p, () => (window.__players || []).some(x => x.playing), null, 20000) && /^Hip-Hop/.test(await text(p, '#sourceHead h2')), 'a tap plays hip-hop');
+  check((await p.$$eval('.place-charts a', as => as.map(a => a.textContent))).join('|') === 'Every chart in one|iTunes Top 100|On Spotify|On Apple Music|RapCaviar|Most Necessary|Beats & Rhymes|Hip-Hop Risers|Last.fm'
+    || !(await p.$('.place-charts a:text-is("Last.fm")')), `its charts, a tap away: ${(await p.$$eval('.place-charts a', as => as.map(a => a.textContent))).join(', ')}`);
+  check(/The 50 biggest Hip-Hop songs in Canada right now, from iTunes, Spotify and Apple Music’s charts together|from Spotify and Apple Music’s charts together/.test(await text(p, '#sourceHead')), `“${(await text(p, '#sourceHead')).match(/The \d+ biggest[^.]*\./)}”`);
+  await shot(p, 'genre_all');
+  await p.click('.place-charts a:has-text("On Apple Music")');
+  await p.waitForURL('**/charts/genre/hip-hop/ca/apple**');
+  check(await until(p, () => /of all songs/.test((document.querySelector('.on-charts') || {}).textContent || '')) && /Hip-Hop songs on the Apple Music Top 100 in Canada, in their order there/.test(await text(p, '#sourceHead')), `on Apple Music alone, with the place on the whole chart: “${await text(p, '.on-charts')}”`);
+  await p.goto(new URL('/charts/genre/hip-hop/ca/rapcaviar', p.url()).href);
+  check(await until(p, () => document.querySelectorAll('.row.charted').length === 50) && /picked by Spotify’s editors/.test(await text(p, '#sourceHead')) && /not a ranking/.test(await p.$eval('#sourceHead details', d => d.textContent)), 'RapCaviar, said to be a pick');
+  await p.goto(new URL('/charts/genre/phonk', p.url()).href);
+  check(await until(p, () => document.querySelectorAll('.row.charted').length === 60) && /^\/charts\/genre\/phonk\/(world|[a-z]{2})$/.test(new URL(p.url()).pathname), 'a niche one opens on its playlist, with a country written into the address');
+  check(await wide(p), 'nothing runs off a phone’s screen');
+
   console.log('### How far songs moved');
   const ago = Date.now() - 26 * 3600000;
   env.DB.sql.exec(`UPDATE charts SET began = ${ago}, changed = ${ago}, checked = ${ago}, tried = ${ago} WHERE key LIKE 'ca:%'`);

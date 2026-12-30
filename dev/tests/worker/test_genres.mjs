@@ -231,11 +231,12 @@ async function page(path) {
   const meta = k => ((html.split(/<\/head>/i)[0].match(new RegExp(`<meta (?:property|name)="${k}" content="([^"]*)"`)) || [])[1] || '').replace(/&amp;/g, '&');
   return { status: res.status, meta };
 }
+await get('/chart?place=us&genre=k-pop', env);
 let p = await page('/charts/genre/k-pop/us');
-check(p.status === 200 && p.meta('og:title') === 'Top K-Pop songs in United States, the best parts' && /^\d+ songs from today’s iTunes chart/.test(p.meta('og:description')),
+check(p.status === 200 && p.meta('og:title') === 'K-Pop, United States' && /^1\. /.test(p.meta('og:description')),
   `a built iTunes chart: "${p.meta('og:title')}" / "${p.meta('og:description')}"`);
 p = await page('/charts/genre/house/gb');
-check(p.meta('og:title') === 'Top House songs in United Kingdom, the best parts', 'not built yet: a card all the same');
+check(p.meta('og:title') === 'House, United Kingdom', 'not built yet: a card all the same');
 p = await page('/charts/tag/nightcore');
 check(p.meta('og:title') === 'Top Nightcore songs, the best parts', `a Last.fm chart: "${p.meta('og:title')}"`);
 p = await page('/charts/genre/city%20pop');
