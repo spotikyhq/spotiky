@@ -33,6 +33,7 @@ fills = {
     "/*CARD_FONT*/": (HERE / "out/card-font.json").read_text(encoding="utf-8"),
     # The charts Spotiky reads: Spotify's own, and the official ones
     "/*SPOTIFY_CHARTS*/": json.dumps({k: v for k, v in json.loads((HERE.parent.parent / "charts/spotify.json").read_text(encoding="utf-8")).items() if k in ("world", "countries")}, ensure_ascii=False, separators=(",", ":")),
+    "/*GENRE_CHARTS*/": json.dumps({"genres": json.loads((HERE.parent.parent / "charts/genres.json").read_text(encoding="utf-8"))["genres"]}, ensure_ascii=False, separators=(",", ":")),
     "/*OFFICIAL_CHARTS*/": json.dumps({"charts": json.loads((HERE.parent.parent / "charts/official.json").read_text(encoding="utf-8"))["charts"]}, ensure_ascii=False, separators=(",", ":")),
 }
 for key, value in fills.items():

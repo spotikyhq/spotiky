@@ -112,6 +112,53 @@ shift += 7 * DAY; world.down.clear();
 await ask('/chart?place=ca&chart=spotify-week', env); await settle();
 check(JSON.parse(one(env, "SELECT items FROM charts WHERE key = 'ca:spotify-week'").items).length === 50, 'a chart that comes back nearly empty doesn’t replace a whole one');
 
+console.log('### Genres');
+const g = await newEnv({ PEPPER: 'a-long-random-pepper-for-tests-0123456789abcdef', LASTFM_KEY: 'k' });
+const gask = async path => { const r = await worker.fetch(new Request('https://w.dev' + path, { headers: { 'CF-Connecting-IP': '9.9.9.9' } }), g, ctx); return [r.status, await r.json()]; };
+world.down.clear();
+setList(LISTS.caTop, 'Top 50 - Canada', seq(1, 50));
+world.apple.ca = [2, 1, 6, 3, 900, ...seq(7, 50)];
+world.itunes['ca/18'] = [9, 6, 300, 303, 306, 309, 312, 315, 318, 321, 324, 327];   // hip-hop, two of them on Canada's charts
+for (let i = 0; i < 4; i++) { await gask('/charts?place=ca'); await settle(); }
+[st, r] = await gask('/charts?place=ca');
+check(r.genres.map(x => `${x.slug}:${x.count}`).join() === 'hip-hop:19,pop:18,country:18' && r.genres[0].top.title === 'Song 6' && r.genres[0].of === 'Apple Music Top 100', `a country's charts say which genres it listens to: ${r.genres.map(x => `${x.name} ${x.count}, first ${x.top.title}`).join('; ')}`);
+world.calls.length = 0;
+[st, r] = await gask('/chart?place=ca&genre=hip-hop'); await settle();
+check(st === 200 && r.slug === 'all' && r.genre.name === 'Hip-Hop' && r.of.map(x => x.slug).join() === 'itunes,spotify,apple' && JSON.stringify(r.items[0].on) === '{"itunes":2,"spotify":2,"apple":1}' && r.items[0].title === 'Song 6',
+  `hip-hop in Canada, every chart in one: ${r.items.slice(0, 3).map(s => `${s.title} ${JSON.stringify(s.on)}`).join(', ')}`);
+check(r.items.every(s => Number(s.title.slice(5)) % 3 === 0) && world.calls.filter(c => /^(apple|list):/.test(c)).length <= 1, 'only hip-hop songs, from charts it already had');
+check(r.charts.map(c => c.name).join('|') === 'Every chart in one|iTunes Top 100|On Spotify|On Apple Music|RapCaviar|Most Necessary|Beats & Rhymes|Hip-Hop Risers' && r.genre.tag === 'hip-hop', `and each on its own: ${r.charts.map(c => c.name).join(', ')}`);
+[st, r] = await gask('/chart?place=ca&genre=hip-hop&chart=apple');
+check(r.in.name === 'Apple Music Top 100' && r.items.slice(0, 3).map(s => `${s.rank}@${s.at}`).join() === '1@3,2@4,4@8', `on Apple Music: numbered among themselves, with their place on the whole chart (${r.items.slice(0, 3).map(s => `${s.title} ${s.rank}, ${s.at} of all`).join('; ')})`);
+setList(LISTS.rapcaviar, 'RapCaviar', [21, 24, 27, ...seq(60, 12)]);
+[st, r] = await gask('/chart?place=ca&genre=hip-hop&chart=rapcaviar'); await settle();
+check(st === 503 || r.picks === true, 'RapCaviar is a pick');
+shift += 11 * 60000;
+[st, r] = await gask('/chart?place=ca&genre=hip-hop&chart=rapcaviar'); await settle();
+check(st === 200 && r.picks && r.by === 'Spotify' && r.items.length === 15 && one(g, "SELECT key FROM charts WHERE key = 'world:g/hip-hop/rapcaviar'"), 'the same for every country, so it is read once');
+shift += 6 * DAY;
+setList(LISTS.rapcaviar, 'RapCaviar', [99, 24, 21, 27, ...seq(60, 12)]);
+await gask('/chart?place=us&genre=hip-hop&chart=rapcaviar'); await settle();
+[st, r] = await gask('/chart?place=us&genre=hip-hop&chart=rapcaviar');
+check(r.items[0].move === 'new' && !r.items.slice(1).some(s => 'move' in s), 'a pick’s order isn’t a ranking: it only says what is new');
+[st, r] = await gask('/chart?place=ca&genre=country&chart=spotify');
+check(st === 200 && r.items.every(s => Number(s.title.slice(5)) % 3 === 2), 'country on Spotify’s Top 50');
+[st, r] = await gask('/chart?place=ca&genre=jazz&chart=apple');
+check(st === 404 && /Fewer than 5 songs on the Apple Music Top 100 are Jazz/.test(r.error), `too few: “${r.error}”`);
+setList(LISTS.phonk, 'phonk', seq(200, 60));
+[st, r] = await gask('/chart?place=ca&genre=phonk');
+check(st === 200 && r.name === 'phonk' && r.items.length === 60 && r.charts.length === 1, 'a scene without an Apple chart opens on Spotify’s own playlist of it');
+world.down.add('itunes');
+[st, r] = await gask('/chart?place=fr&genre=metal');
+check(st === 503 && r.ask === 'apple' && r.feed === 'https://itunes.apple.com/fr/rss/topsongs/limit=100/genre=1153/json', 'nothing to show and Apple not answering: the visitor’s browser reads iTunes’s');
+world.down.clear();
+[st, r] = await gask('/chart?place=ca&genre=skiffle');
+check(st === 404 && r.unknown, 'not a genre here: the page tries it as a Last.fm tag');
+[st, r] = await gask('/chart?place=ca&genre=hip-hop&chart=nothing');
+check(st === 404 && !r.unknown, 'no such chart of a genre: 404');
+[st, r] = await gask('/genre/status');
+check(r.genres.length === 68 && r.genres.some(x => x.slug === 'uk-garage') && r.genres.every(x => x.group), `${r.genres.length} genres for the charts page`);
+
 console.log('### Round the clock');
 const cron = async () => { world.calls.length = 0; await worker.scheduled({}, fresh, ctx); await settle(); return env2keys(); };
 const fresh = await newEnv({ PEPPER: 'a-long-random-pepper-for-tests-0123456789abcdef' });
@@ -126,8 +173,7 @@ shift += 5 * HOUR;
 fresh.DB.sql.exec(`UPDATE charts SET checked = ${Date.now()}, tried = ${Date.now()} WHERE items IS NOT NULL`);
 fresh.DB.sql.exec(`INSERT OR IGNORE INTO charts (key, items, began, changed, checked, tried) SELECT 'done:' || key, items, began, changed, checked, tried FROM charts`);
 // everything read an hour ago but one chart somebody opened, read five hours ago
-const everyKey = new Set();
-for (let i = 0; i < 150; i++) { await cron(); if (!world.calls.length) break; }
+for (let i = 0; i < 260; i++) await cron();
 fresh.DB.sql.exec(`UPDATE charts SET checked = ${Date.now()}, tried = ${Date.now()}, pending = 0, items = COALESCE(items, '[]')`);
 await cron();
 check(world.calls.length === 0, `with every chart read today, a run does nothing (${fresh.DB.sql.prepare("SELECT COUNT(*) AS n FROM charts WHERE key NOT LIKE 'done:%'").get().n} charts)`);
@@ -145,6 +191,11 @@ let [ps, h] = await page('/charts/ca/apple');
 check(ps === 200 && meta(h, 'og:title') === 'Apple Music Top 100, Canada' && /^1\. Song 2 – Artist 2/.test(meta(h, 'og:description')), `${meta(h, 'og:title')}: ${String(meta(h, 'og:description')).replace(/\s+/g, ' ')}`);
 [ps, h] = await page('/charts/ca');
 check(ps === 200 && meta(h, 'og:title') === 'The charts in Canada', meta(h, 'og:title'));
+const own = await worker.fetch(new Request('https://spotiky.com/charts/genre/hip-hop/ca', { headers: { 'User-Agent': 'Discordbot/2.0' } }), g, ctx);
+h = await own.text();
+check(own.status === 200 && meta(h, 'og:title') === 'Hip-Hop, Canada' && /^1\. Song 6 – Artist 6/.test(meta(h, 'og:description')), `a genre's: ${meta(h, 'og:title')}`);
+[ps, h] = await page('/charts/genre/techno/de/beatport');
+check(ps === 200 && meta(h, 'og:title') === 'Techno: Best New Techno, Germany', meta(h, 'og:title'));
 [ps, h] = await page('/charts/ca/nothing');
 check(ps === 404, 'a chart there isn’t: 404');
 T.done();

@@ -632,9 +632,9 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
   calls.length = 0; appleAsked.length = 0;
   page = await open(ctx, '/charts/genre/k-pop/us');
   await page.waitForFunction(() => document.querySelectorAll('#rows .row.resolved').length === 6, null, { timeout: 10000 }).catch(() => {});
-  const kpop = await page.$$eval('#rows .row:not(.empty)', rs => rs.map(r => `${r.querySelector('.note-view').textContent.replace('♪ ', '')} ${r.querySelector('.chip .title').textContent}`));
+  const kpop = await page.$$eval('#rows .row:not(.empty)', rs => rs.map(r => `#${r.querySelector('.place b').textContent} ${r.querySelector('.chip .title').textContent}`));
   check(kpop.join(' / ') === APPLE_CHART.map((i, k) => `#${k + 1} Party Song ${i}`).join(' / ') && /K-Pop/.test(await text(page, '#sourceHead h2')), `a genre chart still comes: ${kpop.slice(0, 3).join(' / ')}…`);
-  check(count('GET /genre') === 1 && count('POST /genre') === 1 && appleAsked.join() === '/us/rss/topsongs/limit=100/genre=51/json',
+  check(count('GET /chart') === 1 && count('POST /genre') === 1 && appleAsked.join() === '/us/rss/topsongs/limit=100/genre=51/json',
     'the Worker couldn’t read Apple’s chart, so the browser read it and the Worker matched the songs');
   check(/6 of its 7 songs are on Spotify/.test(await text(page, '#sourceHead')), 'and says how many of Apple’s songs it found: 6 of its 7');
   check(!one(env, "SELECT 1 AS yes FROM genre_charts WHERE key = 'itunes:k-pop:us'"), 'what a browser read isn’t kept as the chart for everyone');
