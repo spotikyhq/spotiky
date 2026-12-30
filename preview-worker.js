@@ -36,6 +36,9 @@
 //   GET  /live/room?code=k7m2&rev=12   the room, or { same: true } when nothing changed since rev 12
 //   POST /live/send           { code, me, track, start, end, picked, name }: someone asks for a song, at the part they want
 //   POST /live/host           { code, key, do, … }: the host plays, keeps, pins or removes songs, and runs the room
+// Real charts: spotiky.com/charts/<country> (see "Real charts"). scheduled() keeps them up to date
+//   GET  /charts?place=ca                      a country's charts (or world's), with the top of each
+//   GET  /chart?place=ca&chart=apple           a whole chart, each song with how far it moved
 // Podcasts: an episode's ID works wherever a song's does (see "Podcasts")
 //   GET  /episode?id=ID                        its chapters, and the part Spotify plays as its highlight
 //   GET  /spotify/list?type=show&id=ID         a podcast's newest episodes
@@ -750,6 +753,8 @@ const ROUTES = {
   "POST /claim": claim,
   "GET /hook": getHook,
   "GET /spotify/list": spotifyList,
+  "GET /charts": getCharts,
+  "GET /chart": getChart,
   "GET /episode": getEpisode,
   "GET /spotify/playlist": apiPlaylist,
   "GET /spotify/playlist/page": apiPlaylistPage,
@@ -824,6 +829,9 @@ export default {
       }
       return serverError(err);
     }
+  },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(keepCharts(env).catch(err => console.log(`charts: ${err}`)));
   },
 };
 
@@ -933,6 +941,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS checks (name TEXT PRIMARY KEY, ok INTEGER NOT NULL, why TEXT, at INTEGER NOT NULL, until INTEGER NOT NULL)`,
   // A podcast episode's chapters, from its description, and Spotify's highlight (GET /episode)
   `CREATE TABLE IF NOT EXISTS episodes (id TEXT PRIMARY KEY, chapters TEXT NOT NULL, high_start INTEGER, high_end INTEGER, checked INTEGER NOT NULL)`,
+  // The real charts (GET /charts), as last read: "items" its songs, "base" the order it had before this edition
+  // ("began"), "seen" every song it has had
+  `CREATE TABLE IF NOT EXISTS charts (key TEXT PRIMARY KEY, items TEXT, base TEXT, base_at INTEGER, seen TEXT, began INTEGER, changed INTEGER,
+     checked INTEGER, tried INTEGER NOT NULL, asked INTEGER, pending INTEGER, edition TEXT, cover TEXT)`,
   // An artist's ten most played songs on Spotify (GET /spotify/hits)
   `CREATE TABLE IF NOT EXISTS artist_tops (artist TEXT PRIMARY KEY, tracks TEXT NOT NULL, at INTEGER NOT NULL)`,
 ];
@@ -3286,7 +3298,7 @@ async function genreChart({ url, request, env }) {
 // as the chart for others: what a browser sends can't be trusted to be Apple's.
 async function genreFromBrowser({ body, request, env }) {
   if (!env.DB) return notSetUp();
-  const genre = itunesGenre(String((body && body.genre) || "").toLowerCase());
+  const slug = String((body && body.genre) || "").toLowerCase(), genre = slug === "all" ? ["all", "iTunes"] : itunesGenre(slug);   // all: the chart of every genre
   const country = String((body && body.country) || "").toLowerCase();
   if (!genre) return json({ error: "Spotiky has no chart for that genre" }, 400);
   if (!COUNTRY_RE.test(country)) return json({ error: "That isn't a country code" }, 400);
@@ -3404,6 +3416,240 @@ function chartFrom(name, songs, ids, extra) {
   return { name, items, extra: { ...extra, missing: missing.slice(0, 100), total: songs.length } };
 }
 
+// ---- Real charts ---------------------------------------------------------------------------------
+// spotiky.com/charts/<country> and /charts/<country>/<chart>: the charts people already follow, side
+// by side for a country (or "world"), each playable:
+// - spotify, spotify-week: Spotify's own chart playlists (charts/spotify.json), read from their embed pages
+// - apple: Apple Music's 100 most played songs, from the feed Apple publishes for websites
+//   (rss.marketingtools.apple.com). Names only: matchSongs() finds them on Spotify
+// - itunes: the iTunes Store's bestsellers, from its feed
+// - Billboard, Official Charts, ARIA and so on: from the public playlist each owner keeps on its own
+//   Spotify account (charts/official.json)
+// - all: Spotify's daily chart, Apple Music's and the country's official one as one list
+// A row in the table charts is a chart as last read, songs that aren't on Spotify included, with the
+// order it had before ("base") so each song can say how far it moved. scheduled() reads them round the
+// clock, as moves need yesterday's chart; charts people open are read more often.
+const SPOTIFY_CHARTS = {"world":{"top50":"37i9dQZEVXbMDoHDwVN2tF","weekly":"37i9dQZEVXbNG2KDcFcKOF","viral":"37i9dQZF1DX2L0iB23Enbq"},"countries":[{"name":"Argentina","code":"ar","top50":"37i9dQZEVXbMMy2roB9myp","weekly":"37i9dQZEVXbKPTKrnFPD0G"},{"name":"Australia","code":"au","top50":"37i9dQZEVXbJPcfkRz0wJ0","weekly":"37i9dQZEVXbK4fwx2r07XW"},{"name":"Austria","code":"at","top50":"37i9dQZEVXbKNHh6NIXu36","weekly":"37i9dQZEVXbM1EaZ0igDlz"},{"name":"Belarus","code":"by","top50":"37i9dQZEVXbIYfjSLbWr4V","weekly":"37i9dQZEVXbLRLeF2cVSaP"},{"name":"Belgium","code":"be","top50":"37i9dQZEVXbJNSeeHswcKB","weekly":"37i9dQZEVXbND4ZYa46PaA"},{"name":"Bolivia","code":"bo","top50":"37i9dQZEVXbJqfMFK4d691","weekly":"37i9dQZEVXbJgjCMawPquO"},{"name":"Brazil","code":"br","top50":"37i9dQZEVXbMXbN3EUUhlg","weekly":"37i9dQZEVXbKzoK95AbRy9"},{"name":"Bulgaria","code":"bg","top50":"37i9dQZEVXbNfM2w2mq1B8","weekly":"37i9dQZEVXbJQbYjwxrhPm"},{"name":"Canada","code":"ca","top50":"37i9dQZEVXbKj23U1GF4IR","weekly":"37i9dQZEVXbMda2apknTqH"},{"name":"Chile","code":"cl","top50":"37i9dQZEVXbL0GavIqMTeb","weekly":"37i9dQZEVXbLJ0paT1JkgZ"},{"name":"Colombia","code":"co","top50":"37i9dQZEVXbOa2lmxNORXQ","weekly":"37i9dQZEVXbL1Fl8vdBUba"},{"name":"Costa Rica","code":"cr","top50":"37i9dQZEVXbMZAjGMynsQX"},{"name":"Czech Republic","code":"cz","top50":"37i9dQZEVXbIP3c3fqVrJY"},{"name":"Denmark","code":"dk","top50":"37i9dQZEVXbL3J0k32lWnN"},{"name":"Dominican Republic","code":"do","top50":"37i9dQZEVXbKAbrMR8uuf7"},{"name":"Ecuador","code":"ec","top50":"37i9dQZEVXbJlM6nvL1nD1"},{"name":"Egypt","code":"eg","top50":"37i9dQZEVXbLn7RQmT5Xv2"},{"name":"El Salvador","code":"sv","top50":"37i9dQZEVXbLxoIml4MYkT"},{"name":"Estonia","code":"ee","top50":"37i9dQZEVXbLesry2Qw2xS"},{"name":"Finland","code":"fi","top50":"37i9dQZEVXbMxcczTSoGwZ"},{"name":"France","code":"fr","top50":"37i9dQZEVXbIPWwFssbupI"},{"name":"Germany","code":"de","top50":"37i9dQZEVXbJiZcmkrIHGU"},{"name":"Greece","code":"gr","top50":"37i9dQZEVXbJqdarpmTJDL"},{"name":"Guatemala","code":"gt","top50":"37i9dQZEVXbLy5tBFyQvd4"},{"name":"Honduras","code":"hn","top50":"37i9dQZEVXbJp9wcIM9Eo5"},{"name":"Hong Kong","code":"hk","top50":"37i9dQZEVXbLwpL8TjsxOG"},{"name":"Hungary","code":"hu","top50":"37i9dQZEVXbNHwMxAkvmF8"},{"name":"Iceland","code":"is","top50":"37i9dQZEVXbKMzVsSGQ49S","itunes":false},{"name":"India","code":"in","top50":"37i9dQZEVXbLZ52XmnySJg"},{"name":"Indonesia","code":"id","top50":"37i9dQZEVXbObFQZ3JLcXt"},{"name":"Ireland","code":"ie","top50":"37i9dQZEVXbKM896FDX8L1"},{"name":"Israel","code":"il","top50":"37i9dQZEVXbJ6IpvItkve3"},{"name":"Italy","code":"it","top50":"37i9dQZEVXbIQnj7RRhdSX"},{"name":"Japan","code":"jp","top50":"37i9dQZEVXbKXQ4mDTEBXq"},{"name":"Latvia","code":"lv","top50":"37i9dQZEVXbJWuzDrTxbKS"},{"name":"Lithuania","code":"lt","top50":"37i9dQZEVXbMx56Rdq5lwc"},{"name":"Luxembourg","code":"lu","top50":"37i9dQZEVXbKGcyg6TFGx6"},{"name":"Malaysia","code":"my","top50":"37i9dQZEVXbJlfUljuZExa"},{"name":"Mexico","code":"mx","top50":"37i9dQZEVXbO3qyFxbkOE1"},{"name":"Morocco","code":"ma","top50":"37i9dQZEVXbJU9eQpX8gPT","itunes":false},{"name":"Netherlands","code":"nl","top50":"37i9dQZEVXbKCF6dqVpDkS","weekly":"37i9dQZEVXbK4BFAukDzj3"},{"name":"New Zealand","code":"nz","top50":"37i9dQZEVXbM8SIrkERIYl"},{"name":"Nicaragua","code":"ni","top50":"37i9dQZEVXbISk8kxnzfCq"},{"name":"Norway","code":"no","top50":"37i9dQZEVXbJvfa0Yxg7E7"},{"name":"Panama","code":"pa","top50":"37i9dQZEVXbKypXHVwk1f0"},{"name":"Paraguay","code":"py","top50":"37i9dQZEVXbNOUPGj7tW6T"},{"name":"Peru","code":"pe","top50":"37i9dQZEVXbJfdy5b0KP7W"},{"name":"Philippines","code":"ph","top50":"37i9dQZEVXbNBz9cRCSFkY"},{"name":"Poland","code":"pl","top50":"37i9dQZEVXbN6itCcaL3Tt"},{"name":"Portugal","code":"pt","top50":"37i9dQZEVXbKyJS56d1pgi"},{"name":"Romania","code":"ro","top50":"37i9dQZEVXbNZbJ6TZelCq"},{"name":"Saudi Arabia","code":"sa","top50":"37i9dQZEVXbLrQBcXqUtaC"},{"name":"Singapore","code":"sg","top50":"37i9dQZEVXbK4gjvS1FjPY"},{"name":"Slovakia","code":"sk","top50":"37i9dQZEVXbKIVTPX9a2Sb"},{"name":"South Africa","code":"za","top50":"37i9dQZEVXbMH2jvi6jvjk"},{"name":"South Korea","code":"kr","top50":"37i9dQZEVXbNxXF4SkHj9F","itunes":false},{"name":"Spain","code":"es","top50":"37i9dQZEVXbNFJfN1Vw8d9"},{"name":"Sweden","code":"se","top50":"37i9dQZEVXbLoATJ81JYXz"},{"name":"Switzerland","code":"ch","top50":"37i9dQZEVXbJiyhoAPEfMK"},{"name":"Taiwan","code":"tw","top50":"37i9dQZEVXbMnZEatlMSiu","weekly":"37i9dQZEVXbMVY2FDHm6NN"},{"name":"Thailand","code":"th","top50":"37i9dQZEVXbMnz8KIWsvf9"},{"name":"Turkey","code":"tr","top50":"37i9dQZEVXbIVYVBNw9D5K"},{"name":"Ukraine","code":"ua","top50":"37i9dQZEVXbKkidEfWYRuD"},{"name":"United Arab Emirates","code":"ae","top50":"37i9dQZEVXbM4UZuIrvHvA"},{"name":"United Kingdom","code":"gb","top50":"37i9dQZEVXbLnolsZ8PSNw","weekly":"37i9dQZEVXbMwmF30ppw50"},{"name":"United States","code":"us","top50":"37i9dQZEVXbLRQDuF5jeBp","weekly":"37i9dQZEVXbLp5XoPON0wI"},{"name":"Uruguay","code":"uy","top50":"37i9dQZEVXbMJJi3wgRbAy","itunes":false},{"name":"Vietnam","code":"vn","top50":"37i9dQZEVXbLdGSmz6xilI"}]};
+const OFFICIAL_CHARTS = {"charts":[{"place":"world","slug":"global-40","name":"Global Top 40","by":"Nederlandse Top 40","id":"2cy7vrSgvIj4TvkZfLTqbC","size":40,"link":"https://www.globaltop40.com"},{"place":"us","slug":"billboard","name":"Billboard Hot 100","by":"Billboard","id":"6UeSakyzhiEt4NB3UAd6NQ","size":100,"link":"https://www.billboard.com/charts/hot-100/"},{"place":"gb","slug":"official","name":"Official Singles Top 40","by":"Official Charts","id":"4OIVU71yO7SzyGrh0ils2i","size":40,"link":"https://www.officialcharts.com/charts/singles-chart/"},{"place":"gb","slug":"trending","name":"Official Trending Chart","by":"Official Charts","id":"3QSmfNR2XtpoADu0QPGVJK","size":20,"link":"https://www.officialcharts.com/charts/"},{"place":"au","slug":"aria","name":"ARIA Top 50","by":"ARIA","id":"4n9NnNVXLv1OVEjNb0p2jM","size":50,"link":"https://www.aria.com.au/charts/singles-chart"},{"place":"be","slug":"ultratop","name":"Ultratop 50 Flanders","by":"Ultratop","id":"0dtfWpzj3tg2bA2a10USa0","size":50,"link":"https://www.ultratop.be/"},{"place":"be","slug":"ultratop-wallonia","name":"Ultratop 50 Wallonia","by":"Ultratop","id":"6RVlQPuthIot2cvka6Uez8","size":50,"link":"https://www.ultratop.be/"},{"place":"br","slug":"billboard","name":"Billboard Brasil Hot 100","by":"Billboard Brasil","id":"0x0jotqIY7ltgpekBWnKhD","size":100,"link":"https://billboard.com.br/"},{"place":"de","slug":"offizielle","name":"Offizielle Deutsche Charts","by":"GfK Entertainment","id":"0HFjjN19YWx5Snx38K5I2v","size":100,"link":"https://www.offiziellecharts.de/charts/single"},{"place":"it","slug":"fimi","name":"FIMI Top 20","by":"FIMI","id":"5fOju3XWzjqiPfkEzSTVtA","size":20,"link":"https://www.fimi.it/"},{"place":"jp","slug":"billboard","name":"Billboard Japan Hot 100","by":"Billboard Japan","id":"54WBnoUJ9oAFo5OCes3SVg","size":100,"link":"https://www.billboard-japan.com/charts/detail?a=hot100"},{"place":"nl","slug":"top-40","name":"Nederlandse Top 40","by":"Nederlandse Top 40","id":"5lH9NjOeJvctAO92ZrKQNB","size":40,"link":"https://www.top40.nl/"},{"place":"nz","slug":"official","name":"Official Top 40 Singles","by":"Official Aotearoa Music Charts","id":"3lBqBc4gEUcWpsfM5Ke8aF","size":40,"link":"https://aotearoamusiccharts.co.nz/"},{"place":"se","slug":"sverigetopplistan","name":"Sverigetopplistan","by":"Sverigetopplistan","id":"24D3gYFymGpgq8sjdKwa0I","size":100,"link":"https://www.sverigetopplistan.se/"},{"place":"ch","slug":"hitparade","name":"Schweizer Hitparade","by":"GfK Entertainment","id":"7H3cvnmGq6Ut1brPKbFpDq","size":100,"link":"https://hitparade.ch/"}]};
+const APPLE_FEED = place => `https://rss.marketingtools.apple.com/api/v2/${place}/music/most-played/100/songs.json`;
+const ITUNES_ALL = place => `https://itunes.apple.com/${place}/rss/topsongs/limit=100/json`;
+const CHART_PLACES = new Map([["world", "Worldwide"], ...SPOTIFY_CHARTS.countries.map(c => [c.code, c.name])]);
+const CHART_SEARCHES = 28;                                   // Spotify searches one read may make
+const CHART_FRESH = { day: 3 * HOUR, week: 6 * HOUR };       // read again, when someone opens it
+const CHART_ROUND = { day: 20 * HOUR, week: 44 * HOUR };     // read again, whoever opens it (scheduled)
+const CHART_ASKED = { day: 4 * HOUR, week: 8 * HOUR };       // the same, for a chart opened in the last 3 days
+const CHART_GAP = { day: 20 * HOUR, week: 5 * DAY };         // a change sooner than this is the same edition, corrected
+const CHART_AGAIN = 10 * 60 * 1000;                          // after a read that failed
+const ALL_SONGS = 50;
+const CHARTS_CACHE = { "Cache-Control": "public, max-age=300" };
+
+function chartsOf(place) {
+  const sp = place === "world" ? SPOTIFY_CHARTS.world : SPOTIFY_CHARTS.countries.find(c => c.code === place);
+  if (!sp) return [];
+  const page = id => `https://open.spotify.com/playlist/${id}`;
+  const list = [
+    { slug: "spotify", name: "Spotify Top 50", by: "Spotify", every: "day", list: sp.top50, size: 50, link: page(sp.top50) },
+    ...(place === "world" ? [] : [{ slug: "apple", name: "Apple Music Top 100", by: "Apple Music", every: "day", size: 100, link: `https://music.apple.com/${place}/new/top-charts/songs` }]),
+    ...OFFICIAL_CHARTS.charts.filter(c => c.place === place).map(c => ({ slug: c.slug, name: c.name, by: c.by, every: "week", list: c.id, size: c.size, link: c.link, official: true })),
+    { slug: "spotify-week", name: "Spotify Top Songs", by: "Spotify", every: "week", list: sp.weekly, size: 50, link: page(sp.weekly) },
+    ...(place === "world" || sp.itunes === false ? [] : [{ slug: "itunes", name: "iTunes Top 100", by: "iTunes Store", every: "day", size: 100, link: "https://www.apple.com/itunes/" }]),
+  ].filter(c => c.list || !("list" in c));
+  const own = list.find(c => c.official), of = list.filter(c => c.slug === "spotify" || c.slug === "apple" || c === own);
+  return of.length > 1 ? [{ slug: "all", name: "Every chart in one", by: "Spotiky", every: "day", of: of.map(c => c.slug), from: of.map(({ slug, by }) => ({ slug, by })), size: ALL_SONGS }, ...list] : list;
+}
+
+// A chart's songs in order: { songs: [{ id or null, title, artist }], edition, pending }
+async function readChart(place, def, env) {
+  if (def.list) {
+    const e = await embedEntity("playlist", def.list);
+    if (!e) throw new Error("Spotify didn't show the playlist");
+    const songs = spotifyListReply("playlist", def.list, e).tracks.map(t => ({ id: t.id, title: t.title, artist: t.artist }));
+    // some owners write the week or date in the playlist's name
+    const dated = def.official && String(e.name || "").match(/\b\d{1,2}\.\d{1,2}\.\d{4}\b|\b(?:week|vecka|woche)\s*\d{1,2}(?:\s*\/\s*\d{4})?/i);
+    return { songs, edition: dated ? dated[0] : null, pending: false };
+  }
+  const itunes = def.slug === "itunes";
+  const res = await fetch(itunes ? ITUNES_ALL(place) : APPLE_FEED(place), { headers: { "User-Agent": LRCLIB_AGENT } });
+  if (!res.ok) throw new Error(`Apple said ${res.status}`);
+  const feed = ((await res.json().catch(() => null)) || {}).feed || {};
+  const cut = v => String(v || "").trim().slice(0, 200), label = (o, k) => cut(o && o[k] && o[k].label);
+  const raw = itunes ? feed.entry : feed.results;
+  const songs = (Array.isArray(raw) ? raw : raw ? [raw] : []).slice(0, 100)
+    .map(e => (itunes ? { title: label(e, "im:name"), artist: label(e, "im:artist") } : { title: cut(e && e.name), artist: cut(e && e.artistName) })).filter(s => s.title && s.artist);
+  if (!songs.length) return { songs, edition: null, pending: false };
+  const { ids, pending } = await matchSongs(songs, env, place, CHART_SEARCHES);
+  const used = new Set();
+  return { songs: songs.map((s, i) => { const id = ids[i] && !used.has(ids[i]) ? ids[i] : null; if (id) used.add(id); return { id, ...s }; }), edition: null, pending };
+}
+
+// One name for a song whatever chart it's on; a second version of it on the same chart gets a number
+function chartKeys(songs) {
+  const n = new Map();
+  return songs.map(s => { const k = songKey(s), c = (n.get(k) || 0) + 1; n.set(k, c); return c > 1 ? `${k}#${c}` : k; });
+}
+
+// Several charts as one. A song gets points from each chart it's on, more the higher it is: 1 / (10 + its
+// place). So one at the top of two charts isn't sunk by a third that lacks it (an owner's playlist can miss
+// a few of its chart's songs), as an average place would.
+function combineCharts(charts) {
+  const songs = [], byId = new Map(), byKey = new Map();
+  for (const { slug, items } of charts) {
+    const keys = chartKeys(items);
+    items.forEach((s, i) => {
+      let song = (s.id && byId.get(s.id)) || byKey.get(keys[i]);
+      if (!song) songs.push(song = { id: s.id, title: s.title, artist: s.artist, on: {} });
+      if (song.on[slug]) return;
+      song.on[slug] = i + 1;
+      if (!song.id) song.id = s.id;
+      if (s.id) byId.set(s.id, song);
+      byKey.set(keys[i], song);
+    });
+  }
+  const points = s => Object.values(s.on).reduce((sum, place) => sum + 1 / (10 + place), 0);
+  for (const s of songs) s.points = points(s);
+  return songs.sort((a, b) => b.points - a.points)
+    .slice(0, ALL_SONGS).map(({ id, title, artist, on }) => ({ id, title, artist, on }));
+}
+
+const chartRows = async (db, place, slugs) => new Map(((await db.prepare(`SELECT * FROM charts WHERE key IN (${slugs.map(() => "?").join(",")})`)
+  .bind(...slugs.map(s => `${place}:${s}`)).all()).results || []).map(r => [r.key.split(":")[1], r]));
+
+// Reads one chart and keeps it. The row as it is now, or as it was when the chart can't be read.
+async function refreshChart(env, place, def, now = Date.now()) {
+  const db = env.DB, key = `${place}:${def.slug}`;
+  const old = await db.prepare("SELECT * FROM charts WHERE key = ?").bind(key).first();
+  let read = null;
+  try {
+    if (def.of) {
+      const rows = await chartRows(db, place, def.of), had = def.of.filter(s => rows.has(s) && rows.get(s).items);
+      if (had.length < 2) return old;
+      read = { songs: combineCharts(had.map(slug => ({ slug, items: JSON.parse(rows.get(slug).items) }))), edition: null, pending: false };
+    } else read = await readChart(place, def, env);
+  } catch (err) {
+    console.log(`Couldn't read the chart ${key}: ${err}`);
+  }
+  const was = old && old.items ? JSON.parse(old.items) : [];
+  if (!read || read.songs.length < Math.min(10, was.length || 1)) {
+    await db.prepare("INSERT INTO charts (key, tried) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET tried = excluded.tried").bind(key, now).run();
+    return old;
+  }
+  const keys = chartKeys(read.songs), wasKeys = chartKeys(was), same = keys.join("\n") === wasKeys.join("\n");
+  let { base = null, base_at = null, began = now, changed = now } = was.length ? old : {};
+  if (was.length && !same) {
+    changed = now;
+    if (now - began >= CHART_GAP[def.every]) { base = JSON.stringify(wasKeys); base_at = old.checked; began = now; }
+  }
+  // every song it has had since Spotiky began reading it: [first seen, best place, last seen], in days
+  const today = Math.floor(now / DAY), seen = new Map(Object.entries((old && old.seen && JSON.parse(old.seen)) || {}));
+  keys.forEach((k, i) => { const s = seen.get(k) || [today, i + 1, today]; seen.set(k, [s[0], Math.min(s[1], i + 1), today]); });
+  const kept = [...seen].sort((a, b) => b[1][2] - a[1][2]).slice(0, 400);
+  // Spotify's own lists say which ID a name has: kept, so Apple's charts find the same songs without a search
+  const names = def.list ? read.songs.map((s, i) => [keys[i], s.id]).filter(([k]) => !k.includes("#") && !(old && old.seen && seen.get(k)[0] < today)) : [];
+  if (names.length) {
+    await db.batch(names.map(([k, id]) => db.prepare(`INSERT INTO song_matches (key, id, via, checked) VALUES (?, ?, 'chart', ?)
+      ON CONFLICT (key) DO UPDATE SET id = excluded.id, via = excluded.via, checked = excluded.checked WHERE song_matches.id IS NULL`).bind(k, id, now)));
+  }
+  const top = read.songs.find(s => s.id), topWas = was.find(s => s.id);
+  let cover = old && old.cover && top && topWas && top.id === topWas.id ? old.cover : null;
+  if (!cover && top) cover = ((await factsOf(db, top.id).catch(() => null)) || {}).image || null;
+  const row = { key, items: JSON.stringify(read.songs), base, base_at, seen: JSON.stringify(Object.fromEntries(kept)), began, changed, checked: now, tried: now,
+    asked: (old && old.asked) || null, pending: read.pending ? 1 : 0, edition: read.edition, cover };
+  const cols = Object.keys(row);
+  await db.prepare(`INSERT INTO charts (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})
+    ON CONFLICT (key) DO UPDATE SET ${cols.filter(c => c !== "key" && c !== "asked").map(c => `${c} = excluded.${c}`).join(", ")}`).bind(...cols.map(c => row[c])).run();
+  return row;
+}
+// Some of a country's charts, and then the one that puts them together
+async function refreshCharts(env, place, defs) {
+  const all = chartsOf(place).find(d => d.of);
+  for (const def of defs) await refreshChart(env, place, def);
+  if (all && defs.some(d => all.of.includes(d.slug))) await refreshChart(env, place, all);
+}
+
+const chartLate = (row, def, now, keep) => !row || !row.items || now - row.checked > (row.pending ? Math.min(keep[def.every], ITUNES_RETRY) : keep[def.every]);
+const chartRested = (row, now) => !row || row.checked === row.tried || now - row.tried > CHART_AGAIN;   // not right after a failed read
+
+// The chart as pages get it. move: places up (a minus is down), "new", or "back" for a song it has had before
+function chartOut(row) {
+  const songs = JSON.parse(row.items), keys = chartKeys(songs), base = row.base ? new Map(JSON.parse(row.base).map((k, i) => [k, i + 1])) : null;
+  const seen = JSON.parse(row.seen || "{}"), began = Math.floor(row.began / DAY);
+  const move = (k, i) => (base.has(k) ? base.get(k) - (i + 1) : seen[k] && seen[k][0] < began ? "back" : "new");
+  const items = songs.map((s, i) => ({ rank: i + 1, id: s.id, title: s.title, artist: s.artist, ...(s.on ? { on: s.on } : {}), ...(base ? { move: move(keys[i], i) } : {}) }));
+  return { top: items.slice(0, 3), items: items.filter(s => s.id), missing: items.filter(s => !s.id).map(({ rank, title, artist }) => ({ rank, title, artist })), total: songs.length };
+}
+const chartAbout = (def, row) => ({ slug: def.slug, name: def.name, by: def.by, every: def.every, size: def.size, link: def.link || null, official: !!def.official, of: def.from || null,
+  ...(row && row.items ? { checked: row.checked, changed: row.changed, since: row.base ? row.base_at : null, edition: row.edition || null, cover: row.cover || null } : { loading: true }) });
+
+// Notes that people open these charts, at most every few hours: the ones they do are read more often
+const chartsAsked = (db, rows, now) => {
+  const late = rows.filter(r => r && (!r.asked || now - r.asked > 6 * HOUR)).map(r => r.key);
+  return late.length ? db.prepare(`UPDATE charts SET asked = ? WHERE key IN (${late.map(() => "?").join(",")})`).bind(now, ...late).run() : null;
+};
+const later = async (ctx, work) => { const p = Promise.resolve(work).catch(err => console.log(`charts: ${err}`)); if (ctx && ctx.waitUntil) ctx.waitUntil(p); else await p; };
+
+// GET /charts?place=ca: a country's charts with the top of each. One that hasn't been read yet says
+// loading and is read after the answer has gone; the page asks again.
+async function getCharts({ url, request, env, ctx }) {
+  if (!env.DB) return notSetUp();
+  const place = String(url.searchParams.get("place") || "").toLowerCase(), defs = chartsOf(place), now = Date.now();
+  if (!defs.length) return json({ error: "Spotiky has no charts for that place" }, 400);
+  const rows = await chartRows(env.DB, place, defs.map(d => d.slug));
+  const due = defs.filter(d => !d.of && chartLate(rows.get(d.slug), d, now, CHART_FRESH) && chartRested(rows.get(d.slug), now)).slice(0, 2);
+  if (due.length && await allow(env.DB, "charts:" + (await ipKey(request, env)), 120, HOUR)) await later(ctx, refreshCharts(env, place, due));
+  await later(ctx, chartsAsked(env.DB, [...rows.values()], now));
+  const charts = defs.map(d => {
+    const row = rows.get(d.slug), has = row && row.items;
+    if (!has && row && !chartRested(row, now)) return { ...chartAbout(d, null), loading: false, down: true };   // just tried, and it couldn't be read
+    return { ...chartAbout(d, row), ...(has ? { top: chartOut(row).top } : {}) };
+  });
+  return json({ place, name: CHART_PLACES.get(place), charts }, 200, charts.some(c => c.loading) ? NO_STORE : CHARTS_CACHE);
+}
+
+// GET /chart?place=ca&chart=apple: the whole chart
+async function getChart({ url, request, env, ctx }) {
+  if (!env.DB) return notSetUp();
+  const place = String(url.searchParams.get("place") || "").toLowerCase(), defs = chartsOf(place), def = defs.find(d => d.slug === url.searchParams.get("chart")), now = Date.now();
+  if (!def) return json({ error: "Spotiky doesn't have that chart" }, 404);
+  const rows = await chartRows(env.DB, place, defs.map(d => d.slug));
+  let row = rows.get(def.slug);
+  const parts = def.of ? defs.filter(d => def.of.includes(d.slug)) : [def];
+  const has = row && row.items && now - row.checked < 3 * DAY;
+  const due = parts.filter(d => (has ? chartLate(rows.get(d.slug), d, now, CHART_FRESH) : def.of ? !(rows.get(d.slug) || {}).items : true) && chartRested(rows.get(d.slug), now));
+  if (due.length || !has) {
+    const may = await allow(env.DB, "charts:" + (await ipKey(request, env)), 120, HOUR);
+    if (may && has) await later(ctx, refreshCharts(env, place, due.slice(0, 2)));
+    else if (may) {
+      await refreshCharts(env, place, due);
+      row = (await chartRows(env.DB, place, [def.slug])).get(def.slug) || row;
+    }
+  }
+  if (!row || !row.items) {
+    return json({ error: `${def.by === "Spotiky" ? "The charts aren't" : def.by + " isn't"} answering right now. Try again in a few minutes.`, ...(def.slug === "itunes" ? { ask: "apple", feed: ITUNES_ALL(place) } : {}) }, 503, NO_STORE);
+  }
+  await later(ctx, chartsAsked(env.DB, [row], now));
+  return json({ place, placeName: CHART_PLACES.get(place), ...chartAbout(def, row), ...chartOut(row), charts: defs.map(({ slug, name }) => ({ slug, name })) }, 200, CHARTS_CACHE);
+}
+
+// Every few minutes (wrangler.jsonc, "triggers"): the charts most overdue are read again
+async function keepCharts(env, now = Date.now(), most = 2) {
+  if (!env.DB) return [];
+  const read = () => env.DB.prepare("SELECT key, checked, tried, asked, pending, items IS NOT NULL AS items FROM charts").all();
+  const rows = new Map((((await read().catch(async () => { await upgradeDB(env.DB); return read(); })).results) || []).map(r => [r.key, r]));
+  const big = ["world", "us", "gb", "ca", "au", "de", "jp", "br", "mx", "fr", "in", "kr"], late = [];
+  for (const place of CHART_PLACES.keys()) {
+    for (const def of chartsOf(place)) {
+      const row = rows.get(`${place}:${def.slug}`);
+      if (def.of || !chartRested(row, now)) continue;
+      const asked = row && row.asked && now - row.asked < 3 * DAY, keep = Math.min((asked ? CHART_ASKED : CHART_ROUND)[def.every], row && row.pending ? HOUR : Infinity);   // pending: songs Spotify's search hasn't tried yet
+      const lateness = row && row.items ? (now - row.checked) / keep : 3 + (big.includes(place) ? big.length - big.indexOf(place) : 0);
+      if (lateness >= 1) late.push({ place, def, lateness });
+    }
+  }
+  const next = late.sort((a, b) => b.lateness - a.lateness).slice(0, most);
+  for (const { place, def } of next) await refreshCharts(env, place, [def]);
+  return next.map(n => `${n.place}:${n.def.slug}`);
+}
+
 // ---- Finding songs on Spotify by name ------------------------------------------------------------
 // In order: matches saved earlier (table song_matches), ListenBrainz's open matcher (all at once;
 // it knows most songs older than a few weeks), then Spotify's own search for what's left, when
@@ -3420,7 +3666,7 @@ const fold = s => String(s || "").normalize("NFKC").toLowerCase().replace(/[^\p{
 const leadArtist = a => String(a || "").split(/\s*,\s*|\s+&\s+|\s+(?:feat\.?|ft\.?|featuring|x|×|with|and)\s+/i)[0].trim() || String(a || "").trim();
 const songKey = s => `${fold(leadArtist(s.artist))}|${fold(plainTitle(s.title))}`;
 
-async function matchSongs(songs, env, country) {
+async function matchSongs(songs, env, country, budget = SEARCH_BUDGET) {
   const db = env.DB;
   const keys = songs.map(songKey);
   const ids = new Array(songs.length).fill(null);
@@ -3453,9 +3699,9 @@ async function matchSongs(songs, env, country) {
       const token = await spotifyAccess(env);
       let next = 0, spent = 0;
       const worker = async () => {
-        while (next < left.length && spent < SEARCH_BUDGET) {
+        while (next < left.length && spent < budget) {
           const i = left[next++];
-          const r = await spotifySearch(token, songs[i], country, () => (spent < SEARCH_BUDGET ? ++spent > 0 : false));
+          const r = await spotifySearch(token, songs[i], country, () => (spent < budget ? ++spent > 0 : false));
           done.add(i);
           if (r) ids[i] = r;
           found.push([keys[i], r, "spotify"]);
@@ -5459,6 +5705,11 @@ function pageRoute(url) {
     const tag = genreTag(tagged[1].replace(/\+/g, " "));
     return tag ? { kind: "tag", tag } : null;
   }
+  const real = path.match(/^\/charts\/(world|[a-z]{2})(?:\/([a-z0-9-]{2,30}))?\/?$/i);
+  if (real && CHART_PLACES.has(real[1].toLowerCase())) {
+    const place = real[1].toLowerCase(), def = chartsOf(place).find(d => d.slug === (real[2] || "").toLowerCase());
+    return real[2] && !def ? null : { kind: "place", place, def: def || null };
+  }
   const chart = path.match(/^\/charts\/([a-z0-9-]{1,80})\/?$/);
   if (chart) return { kind: "chart", slug: chart[1] };
   if (/^\/live\/?$/i.test(path)) return { kind: "page", card: LIVE_CARD };
@@ -5520,6 +5771,7 @@ async function previewFor(route, env, request) {
   if (route.kind === "spotify") return spotifyListCard(route);
   if (route.kind === "party") return partyCard(route, env, request);
   if (route.kind === "chart") return chartCard(route.slug);
+  if (route.kind === "place") return placeCard(route, env.DB);
   if (route.kind === "genre" || route.kind === "tag") return genreCard(route, db);
   if (!db) throw new Error("No database");
   if (route.kind === "code") {
@@ -5618,6 +5870,20 @@ async function spotifyListCard({ type, id }) {
     title: list.name ? `${list.name}, the best parts` : "The best parts of a Spotify " + type,
     description: [`${type === "artist" ? "Top " : ""}${n} ${n === 1 ? "song" : "songs"}, each at its best part`, first].filter(Boolean).join(" · "),
     image: list.image ? { ...list.image, alt: `${type === "artist" ? "Photo" : "Cover"} of ${list.name || "the " + type}` } : null,
+    color: GREEN,
+  };
+}
+
+// spotiky.com/charts/<country> and /charts/<country>/<chart>: the chart as last read, its top three named
+async function placeCard({ place, def }, db) {
+  const where = CHART_PLACES.get(place), defs = chartsOf(place), show = def || defs[0];
+  const row = db ? (await chartRows(db, place, [show.slug]).catch(() => new Map())).get(show.slug) : null;
+  const top = row && row.items ? JSON.parse(row.items).slice(0, 3).map((s, i) => `${i + 1}. ${s.title} – ${s.artist}`).join("\n") : "";
+  return {
+    type: "music.playlist",
+    title: def ? `${def.name}, ${place === "world" ? "worldwide" : where}` : place === "world" ? "The world’s charts" : `The charts in ${/^(United|Netherlands|Philippines|Czech R|Dominican R)/.test(where) ? "the " : ""}${where}`,
+    description: text(top, 300) || defs.filter(d => !d.of).map(d => d.name).join(" · "),
+    image: row && row.cover ? { url: row.cover, alt: "Cover of the number one song" } : null,
     color: GREEN,
   };
 }

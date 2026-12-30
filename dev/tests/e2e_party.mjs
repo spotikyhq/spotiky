@@ -572,7 +572,7 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
   const hints = await page.$$eval('.pitch li', ls => ls.map(l => `${l.querySelector('b').textContent} ${l.querySelector('.pitch-words > span').textContent}`.replace(/\s+/g, ' ').trim()));
   check(hints[0] === 'Cualquier canción o pódcast, desde cualquier segundo. Escribe su nombre o pega su enlace.'
     && hints[1] === 'Playlists enteras, cada canción desde su mejor parte. Pega una playlist o un álbum de Spotify, o usa tu historial de escucha.'
-    && hints[2] === 'Las listas de éxitos, con un toque. Cada país, cada género.' && hints[3] === 'Tu público elige las canciones. Salas en vivo para conciertos, streams y fiestas.'
+    && hints[2] === 'Las listas de éxitos, con un toque. Spotify, Apple Music, Billboard…' && hints[3] === 'Tu público elige las canciones. Salas en vivo para conciertos, streams y fiestas.'
     && /^Inicia sesión en Spotify/.test(await text(page, '#editorHint .fine')), `what it says at the top: ${hints.join(' | ')}`);
   check(await page.getAttribute('.pitch li:nth-child(3) a', 'href') === '/charts' && await text(page, '#editorHint button.link-btn') === 'tu historial de escucha', 'with the links still links, in their place in the sentence');
   check(await page.getAttribute('#rows .row input.song', 'placeholder') === 'Nombre, enlace o código de la canción' && await page.getAttribute('#rows .row .t-start', 'placeholder') === 'Inicio'
@@ -596,7 +596,7 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
   page = await open(es, '/charts');
   await page.waitForSelector('#sourceHead h3', { timeout: 8000 }).catch(() => {});
   const heads = await page.$$eval('#sourceHead h2, #sourceHead h3', hs => hs.map(h => h.textContent));
-  check(heads[0] === 'Listas de éxitos' && ['En todo el mundo', 'Por país', 'Por género'].every(h => heads.includes(h)), `the charts page's headings: ${heads.join(', ')}`);
+  check(heads[0] === 'Listas de éxitos' && ['Por género', 'De Spotiky'].every(h => heads.includes(h)), `the charts page's headings: ${heads.join(', ')}`);
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   check(await page.inputValue('#langPick') === 'es' && await text(page, '.lang-line label') === 'Idioma' && (await page.$$eval('#langPick option', os => os.map(o => o.textContent))).join() === 'English,Español,Português,Français,Deutsch,Italiano,Türkçe,Bahasa Indonesia,हिन्दी,日本語,한국어',
     'at the foot of the page, the language and the others there are');

@@ -51,9 +51,10 @@ Browser (Playwright and Chrome):
     NODE_PATH=$(npm root -g) node e2e_party_mode.mjs ../.. [screenshot-folder] [archivo.woff2]
     NODE_PATH=$(npm root -g) node e2e_quick.mjs ../.. [screenshot-folder] [archivo.woff2]
     NODE_PATH=$(npm root -g) node e2e_podcasts.mjs ../.. [screenshot-folder] [archivo.woff2]
+    NODE_PATH=$(npm root -g) node e2e_charts.mjs ../.. [screenshot-folder] [archivo.woff2]
     NODE_PATH=$(npm root -g) node e2e_autostart.js ../../index.html
 
-`e2e_collection.mjs`, `e2e_profile.mjs`, `e2e_bestparts.mjs`, `e2e_party.mjs`, `e2e_live.mjs`, `e2e_party_mode.mjs`, `e2e_quick.mjs` and `e2e_podcasts.mjs` run the page
+`e2e_collection.mjs`, `e2e_profile.mjs`, `e2e_bestparts.mjs`, `e2e_party.mjs`, `e2e_live.mjs`, `e2e_party_mode.mjs`, `e2e_quick.mjs`, `e2e_podcasts.mjs` and `e2e_charts.mjs` run the page
 against the real Worker code, so they need the `worker.mjs` build above. `e2e_live.mjs` can measure the
 posters with their own typeface when it's given the file (`archivo-latin-wdth-normal.woff2` from the npm package
 `@fontsource-variable/archivo`).
@@ -332,16 +333,29 @@ same blanks and links as the English.
 
 ## Charts
 
-`spotiky.com/charts` has six parts, and every song in every chart starts at its best part:
+`spotiky.com/charts` puts the charts people already follow side by side for one country (or the world),
+then the genres, scenes and Spotiky's own. Every song in every chart starts at its best part.
 
-- **Worldwide** and **By country**: Spotify's own chart playlists, listed in `charts/spotify.json`.
-  Top 50 is updated daily and Top Songs weekly, for the world and 68 countries; each opens as
-  `spotiky.com/playlist/<ID>`. Viral Hits is picked by Spotify's editors. Spotify's Viral 50
-  playlists stopped updating in October 2026 and are gone, and its genre charts are only on
-  charts.spotify.com behind a login, so neither is here. The playlist IDs don't change; check them
-  now and then (an ID whose embed page says "Page not found" is gone). Each country has its code,
-  and `"itunes": false` where Apple has no iTunes Store (Iceland, Morocco, South Korea, Uruguay).
-- **By genre**: Apple's iTunes Store chart for 50 genres, in the country picked above.
+- **The real charts** (`/charts/<country>`, `/charts/world`, and `/charts/<country>/<chart>` for one of them):
+  - **Spotify** Top 50 (daily) and Top Songs (weekly): Spotify's own chart playlists, `charts/spotify.json`.
+    68 countries and the world. `"itunes": false` marks the ones with no iTunes Store.
+  - **Apple Music** Top 100 (daily), from the feed Apple publishes for websites. It has names only, so each song
+    is found on Spotify: from the names on Spotify's charts first, then ListenBrainz, then Spotify's search.
+  - **iTunes** Top 100 (daily), the same way, from its feed. When Apple turns the Worker away, the page asks.
+  - **Official charts** (weekly), `charts/official.json`: Billboard, the UK's Official Charts, ARIA, GfK, FIMI and
+    others, each from the public playlist its owner keeps on its own Spotify account. Only the owner's: Spotify is
+    full of copies. An owner can stop (Spain's, Austria's and Norway's have, so they're out): look again now and
+    then. A few songs can be missing from an owner's playlist, and the page says so.
+  - **Every chart in one**: Spotify's daily chart, Apple Music's and the country's official one together. A song
+    gets 1 / (10 + its place) from each. An average place would sink a song that one playlist lacks.
+  - **How far songs moved.** The table `charts` keeps each chart with the order it had before. A change counts as a
+    new edition after 20 hours (daily) or 5 days (weekly); sooner, it's the same one put right. The Worker's
+    `scheduled()` (every 5 minutes, `triggers` in `wrangler.jsonc`) reads the two charts most overdue: each about once a
+    day, and every few hours the ones people open. Nothing shows until there's something to compare with.
+  - Not here: Shazam (it turns automated readers away) and YouTube Music (its charts need a Google API key).
+    Spotify's Viral 50 stopped in October 2026; its genre charts are only on charts.spotify.com behind a login.
+  - `charts/spotify.json` and `charts/official.json` are copied into the Worker when it's built: build it after a change.
+- **By genre**: Apple's iTunes Store chart for 50 genres, in the country picked.
 - **Any scene**: Last.fm tags, for what Apple doesn't chart (nightcore, VTuber, phonk…).
 - **Trending on Spotiky**: what listeners here played most, shown once anything has been counted.
 - **From Spotiky**: charts researched by hand, below.

@@ -1,0 +1,21 @@
+{
+  "about": "Official charts whose owners keep them as public playlists on Spotify, from their own accounts. The Worker's build copies this file in (dev/codedata/build_worker.py). Left out because their playlists stopped being updated: Spain (El Portal de Música, 2023), Austria (Hitradio Ö3, June 2024), Norway (VG-lista, May 2026).",
+  "checked": "December 30, 2026",
+  "charts": [
+    { "place": "world", "slug": "global-40", "name": "Global Top 40", "by": "Nederlandse Top 40", "id": "2cy7vrSgvIj4TvkZfLTqbC", "size": 40, "link": "https://www.globaltop40.com" },
+    { "place": "us", "slug": "billboard", "name": "Billboard Hot 100", "by": "Billboard", "id": "6UeSakyzhiEt4NB3UAd6NQ", "size": 100, "link": "https://www.billboard.com/charts/hot-100/" },
+    { "place": "gb", "slug": "official", "name": "Official Singles Top 40", "by": "Official Charts", "id": "4OIVU71yO7SzyGrh0ils2i", "size": 40, "link": "https://www.officialcharts.com/charts/singles-chart/" },
+    { "place": "gb", "slug": "trending", "name": "Official Trending Chart", "by": "Official Charts", "id": "3QSmfNR2XtpoADu0QPGVJK", "size": 20, "link": "https://www.officialcharts.com/charts/" },
+    { "place": "au", "slug": "aria", "name": "ARIA Top 50", "by": "ARIA", "id": "4n9NnNVXLv1OVEjNb0p2jM", "size": 50, "link": "https://www.aria.com.au/charts/singles-chart" },
+    { "place": "be", "slug": "ultratop", "name": "Ultratop 50 Flanders", "by": "Ultratop", "id": "0dtfWpzj3tg2bA2a10USa0", "size": 50, "link": "https://www.ultratop.be/" },
+    { "place": "be", "slug": "ultratop-wallonia", "name": "Ultratop 50 Wallonia", "by": "Ultratop", "id": "6RVlQPuthIot2cvka6Uez8", "size": 50, "link": "https://www.ultratop.be/" },
+    { "place": "br", "slug": "billboard", "name": "Billboard Brasil Hot 100", "by": "Billboard Brasil", "id": "0x0jotqIY7ltgpekBWnKhD", "size": 100, "link": "https://billboard.com.br/" },
+    { "place": "de", "slug": "offizielle", "name": "Offizielle Deutsche Charts", "by": "GfK Entertainment", "id": "0HFjjN19YWx5Snx38K5I2v", "size": 100, "link": "https://www.offiziellecharts.de/charts/single" },
+    { "place": "it", "slug": "fimi", "name": "FIMI Top 20", "by": "FIMI", "id": "5fOju3XWzjqiPfkEzSTVtA", "size": 20, "link": "https://www.fimi.it/" },
+    { "place": "jp", "slug": "billboard", "name": "Billboard Japan Hot 100", "by": "Billboard Japan", "id": "54WBnoUJ9oAFo5OCes3SVg", "size": 100, "link": "https://www.billboard-japan.com/charts/detail?a=hot100" },
+    { "place": "nl", "slug": "top-40", "name": "Nederlandse Top 40", "by": "Nederlandse Top 40", "id": "5lH9NjOeJvctAO92ZrKQNB", "size": 40, "link": "https://www.top40.nl/" },
+    { "place": "nz", "slug": "official", "name": "Official Top 40 Singles", "by": "Official Aotearoa Music Charts", "id": "3lBqBc4gEUcWpsfM5Ke8aF", "size": 40, "link": "https://aotearoamusiccharts.co.nz/" },
+    { "place": "se", "slug": "sverigetopplistan", "name": "Sverigetopplistan", "by": "Sverigetopplistan", "id": "24D3gYFymGpgq8sjdKwa0I", "size": 100, "link": "https://www.sverigetopplistan.se/" },
+    { "place": "ch", "slug": "hitparade", "name": "Schweizer Hitparade", "by": "GfK Entertainment", "id": "7H3cvnmGq6Ut1brPKbFpDq", "size": 100, "link": "https://hitparade.ch/" }
+  ]
+}

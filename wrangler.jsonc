@@ -16,6 +16,8 @@
   "routes": [
     { "pattern": "spotiky.com/*", "zone_name": "spotiky.com" }
   ],
+  // Every 5 minutes the Worker reads the two charts most overdue, so each has yesterday's to compare with
+  "triggers": { "crons": ["*/5 * * * *"] },
   // Workers AI suggests codes from what a song is about
   "ai": { "binding": "AI" },
   // Codes, playlists and sign-ins. The Worker makes its own tables the first time it's used.

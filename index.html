@@ -248,6 +248,7 @@
       .row .lead { width: 36px; height: 36px; }
       .row .times input { width: 46px; }
       .row .remove { width: 26px; }
+      .row.charted { grid-template-columns: 30px 36px minmax(0, 1fr) 26px; }
       /* an episode's title is long: its times go under it */
       .row.episode { grid-template-columns: 14px 36px minmax(0, 1fr) 26px; grid-template-areas: "drag lead main remove" ". . times ."; }
       body.song-mode .row.episode { grid-template-columns: 36px minmax(0, 1fr) 26px; grid-template-areas: "lead main remove" ". times ."; }
@@ -336,8 +337,38 @@
     .source-head .list-room-note { margin: 6px 0 4px; font-size: 0.78rem; color: #8f8f8f; }
     .source-head h3 { font-size: 0.95rem; margin: 18px 0 8px; color: #fff; }
     .source-head select { width: 100%; padding: 10px; border-radius: 8px; border: none; background: #282828; color: #fff; font: inherit; font-size: 16px; }
-    .country-charts:empty { display: none; }
+    .real-charts a { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 0 12px; align-items: center; padding: 10px 52px 10px 10px; }
+    .real-charts .cc-pic { width: 72px; height: 72px; border-radius: 8px; background: #2e2e2e; overflow: hidden; }
+    .real-charts .cc-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .real-charts b { display: block; font-size: 0.98rem; line-height: 1.25; }
+    .real-charts .cc-when { display: block; color: #9a9a9a; font-size: 0.75rem; margin: 1px 0 5px; }
+    .real-charts ol { margin: 0; padding: 0; list-style: none; font-size: 0.8rem; line-height: 1.45; }
+    .real-charts ol li { display: flex; gap: 7px; align-items: baseline; }
+    .real-charts ol .n { flex: none; width: 0.9em; color: #8f8f8f; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .real-charts ol .t { min-width: 0; color: #d6d6d6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .real-charts ol .t i { color: #9a9a9a; font-style: normal; }
+    .real-charts .cc-first a { background: #14372a; }   /* every chart in one: nobody else has it */
+    .real-charts .cc-first a:hover { background: #194434; }
+    .real-charts .cc-first .cc-when, .real-charts .cc-first ol .n, .real-charts .cc-first ol .t i { color: #a9c7b8; }
+    .real-charts .cc-wait a { opacity: 0.55; }
+    .real-charts .cc-plain a { display: block; padding: 12px 52px 12px 14px; }
+    .mv { flex: none; font-size: 0.68rem; font-weight: 700; font-variant-numeric: tabular-nums; color: #8a8a8a; white-space: nowrap; }
+    .mv.up { color: #1ed760; }
+    .mv.down { color: #ff8a80; }
+    .mv.new { padding: 0 4px; border-radius: 4px; background: #1DB954; color: #06140b; font-size: 0.6rem; line-height: 1.5; }
+    /* a chart's row: its place where the handle to drag by would be, and a tap on the song plays it. Its times
+       show while it plays */
+    .row.charted { grid-template-columns: 34px 40px minmax(0, 1fr) 28px; grid-template-areas: "drag lead main remove" ". . times ."; }
+    .row.charted:not(.playing) .times, .row.charted:not(.playing) .remove, .row.charted:not(.playing) .now-line, .row.charted:not(.playing) .info:not(.bad) { display: none; }
+    .row.charted:not(.playing) { grid-template-areas: "drag lead main main"; }
+    .row.charted .times { margin-top: 6px; }
+    .row.charted .drag, .row.charted .num { display: none; }
+    .row .place { grid-area: drag; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+    .row .place b { font-size: 1.05rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .row.playing .place b { color: #1DB954; }
+    .row .on-charts { padding: 1px 6px 0; font-size: 0.75rem; color: #a9c7b8; }
     .chart-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .place-charts { margin: 0 0 12px; }
     .chart-chips a { padding: 6px 12px; border-radius: 999px; background: #222; color: #fff; font-size: 0.85rem; }
     .chart-chips a:hover { background: #2e2e2e; text-decoration: none; }
     .play-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 0.85rem; color: #b3b3b3; }
@@ -349,7 +380,7 @@
     body.long-list .pitch, body:has(#sourceHead:not([hidden])) .pitch { display: none; }   /* a list from somewhere comes first; Play stays on the screen */
     body.long-list #rows { max-height: 62vh; overflow-y: auto; position: relative; border-radius: 10px; }
     body.long-list #rows .row { content-visibility: auto; contain-intrinsic-size: auto 60px; }
-    .trend-spans a[aria-current="true"] { background: #1DB954; color: #000; }
+    .trend-spans a[aria-current="true"], .place-charts a[aria-current="true"] { background: #1DB954; color: #000; }
     .source-head .trend-nav, .source-head .chart-more { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.85rem; margin: 8px 0 0; }
     .chart-country { margin: 4px 0 10px; }
     .genre-groups { margin-top: 8px; }
@@ -427,7 +458,7 @@
       <li><span class="pitch-pic" style="--ground:#f2b632;--ink:#23160a"><svg viewBox="0 0 96 64" aria-hidden="true"><rect x="12" y="20" width="26" height="26" rx="4" fill="currentColor" opacity=".45"/><rect x="25" y="15" width="26" height="26" rx="4" fill="currentColor" opacity=".7"/><rect x="38" y="10" width="26" height="26" rx="4" fill="currentColor"/><path d="M47 16.5v13l10-6.5z" fill="var(--ground)"/><rect x="12" y="52" width="72" height="3" rx="1.5" fill="currentColor" opacity=".35"/><rect x="50" y="50.5" width="18" height="6" rx="3" fill="currentColor"/></svg></span>
         <span class="pitch-words"><b>Whole playlists, best parts first.</b><span data-say>Paste a Spotify playlist or album, or use <button class="link-btn" type="button" onclick="openHistory()">your listening history</button>.</span></span></li>
       <li><a href="/charts"><span class="pitch-pic" style="--ground:#0e5c46;--ink:#f7e3b1"><svg viewBox="0 0 96 64" aria-hidden="true"><rect x="14" y="16" width="13" height="38" rx="3" fill="currentColor"/><rect x="31" y="25" width="13" height="29" rx="3" fill="currentColor" opacity=".8"/><rect x="48" y="32" width="13" height="22" rx="3" fill="currentColor" opacity=".62"/><rect x="65" y="39" width="13" height="15" rx="3" fill="currentColor" opacity=".45"/><text x="14" y="12" font-size="10" font-weight="800" fill="currentColor">#1</text></svg></span>
-        <span class="pitch-words"><b>The charts, in one tap.</b><span>Every country, every genre.</span></span></a></li>
+        <span class="pitch-words"><b>The charts, in one tap.</b><span>Spotify, Apple Music, Billboard…</span></span></a></li>
       <li><a href="/live"><span class="pitch-pic" style="--ground:#b52a1a;--ink:#ffe9cf"><svg viewBox="0 0 96 64" aria-hidden="true"><rect x="10" y="12" width="52" height="8" rx="4" fill="currentColor"/><rect x="10" y="24" width="38" height="8" rx="4" fill="currentColor"/><rect x="10" y="44" width="26" height="4" rx="2" fill="currentColor" opacity=".55"/><rect x="62" y="34" width="24" height="24" rx="3" fill="#fff"/><g fill="#111"><rect x="65" y="37" width="7" height="7"/><rect x="76" y="37" width="7" height="7"/><rect x="65" y="48" width="7" height="7"/><rect x="76" y="48" width="3" height="3"/><rect x="80" y="52" width="3" height="3"/><rect x="76" y="54" width="3" height="2"/></g></svg></span>
         <span class="pitch-words"><b>Your crowd picks the songs.</b><span>Live rooms for shows, streams and parties.</span></span></a></li>
       <li><a href="/party"><span class="pitch-pic" style="--ground:#5a2a83;--ink:#ffc94d"><svg viewBox="0 0 96 64" aria-hidden="true"><text x="10" y="30" font-size="19" font-weight="900" fill="currentColor">2,500</text><path d="M12 41h22l-5-5m5 5-5 5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><text x="42" y="50" font-size="19" font-weight="900" fill="currentColor">150</text></svg></span>
@@ -572,7 +603,6 @@
       ["Whole playlists, best parts first.", "Playlists enteras, cada canción desde su mejor parte.", "Playlists inteiras, cada música no melhor trecho.", "Des playlists entières, chaque titre à son meilleur moment.", "Ganze Playlists, jeder Song ab seiner besten Stelle.", "Playlist intere, ogni brano dalla parte migliore.", "Koca çalma listeleri, her şarkı en güzel yerinden.", "Playlist utuh, tiap lagu dari bagian terbaiknya.", "पूरी प्लेलिस्ट, हर गाना अपने सबसे अच्छे हिस्से से।", "プレイリストまるごと、どの曲もいいところから。", "플레이리스트 통째로, 곡마다 가장 좋은 부분부터."],
       ["Paste a Spotify playlist or album, or use [your listening history].", "Pega una playlist o un álbum de Spotify, o usa [tu historial de escucha].", "Cole uma playlist ou um álbum do Spotify, ou use [seu histórico de audição].", "Collez une playlist ou un album Spotify, ou utilisez [votre historique d’écoute].", "Füge eine Spotify-Playlist oder ein Album ein oder nimm [deinen Hörverlauf].", "Incolla una playlist o un album di Spotify, o usa [la tua cronologia di ascolto].", "Bir Spotify çalma listesi ya da albümü yapıştır veya [dinleme geçmişini] kullan.", "Tempel playlist atau album Spotify, atau pakai [riwayat dengarmu].", "Spotify प्लेलिस्ट या एल्बम चिपकाएँ, या [अपनी सुनने की हिस्ट्री] इस्तेमाल करें।", "Spotifyのプレイリストかアルバムを貼るか、[再生履歴]から作れます。", "Spotify 플레이리스트나 앨범을 붙여 넣거나 [내 청취 기록]을 쓰세요."],
       ["The charts, in one tap.", "Las listas de éxitos, con un toque.", "As paradas, com um toque.", "Les classements, en un geste.", "Die Charts, mit einem Tipp.", "Le classifiche, con un tocco.", "Listeler, tek dokunuşla.", "Tangga lagu, sekali ketuk.", "चार्ट, एक टैप में।", "チャートをワンタップで。", "차트를 한 번에."],
-      ["Every country, every genre.", "Cada país, cada género.", "Todo país, todo gênero.", "Chaque pays, chaque genre.", "Jedes Land, jedes Genre.", "Ogni paese, ogni genere.", "Her ülke, her tür.", "Setiap negara, setiap genre.", "हर देश, हर जॉनर।", "どの国も、どのジャンルも。", "모든 나라, 모든 장르."],
       ["Your crowd picks the songs.", "Tu público elige las canciones.", "Seu público escolhe as músicas.", "Votre public choisit les titres.", "Dein Publikum wählt die Songs.", "Il tuo pubblico sceglie i brani.", "Şarkıları dinleyicilerin seçer.", "Penontonmu yang pilih lagunya.", "गाने आपके दर्शक चुनते हैं।", "曲はみんなが選ぶ。", "곡은 사람들이 골라요."],
       ["Live rooms for shows, streams and parties.", "Salas en vivo para conciertos, streams y fiestas.", "Salas ao vivo para shows, lives e festas.", "Des salles en direct pour les concerts, les lives et les soirées.", "Live-Räume für Auftritte, Streams und Partys.", "Stanze live per concerti, dirette e feste.", "Konserler, yayınlar ve partiler için canlı odalar.", "Ruang live untuk konser, siaran, dan pesta.", "शो, स्ट्रीम और पार्टियों के लिए लाइव रूम।", "ライブ、配信、パーティーのためのライブルーム。", "공연, 방송, 파티를 위한 라이브 룸."],
       ["2,500 songs? Keep the good parts.", "¿2500 canciones? Quédate con lo mejor.", "2.500 músicas? Fique com as melhores partes.", "2 500 titres ? Gardez le meilleur.", "2.500 Songs? Behalte die besten Stellen.", "2.500 brani? Tieni il meglio.", "2.500 şarkı mı? En güzel yerlerini al.", "2.500 lagu? Ambil bagian terbaiknya.", "2,500 गाने? बस अच्छे हिस्से रखें।", "2,500曲？いいところだけ残そう。", "2,500곡? 좋은 부분만 남겨요."],
@@ -656,7 +686,11 @@
       ["Charts", "Listas de éxitos", "Paradas", "Classements", "Charts", "Classifiche", "Müzik listeleri", "Tangga lagu", "चार्ट", "チャート", "차트"],
       ["The songs people are playing, each starting at its best part.", "Las canciones que la gente está escuchando, cada una desde su mejor parte.", "As músicas que as pessoas estão ouvindo, cada uma a partir da melhor parte.", "Les titres que les gens écoutent, chacun à partir de son meilleur moment.", "Die Songs, die gerade gehört werden – jeder ab seiner besten Stelle.", "I brani che la gente sta ascoltando, ognuno dalla sua parte migliore.", "İnsanların dinlediği şarkılar; her biri en iyi kısmından başlar.", "Lagu-lagu yang sedang didengarkan orang, masing-masing mulai dari bagian terbaiknya.", "वे गाने जो लोग सुन रहे हैं, हर एक अपने सबसे अच्छे हिस्से से।", "いま聴かれている曲を、どれも聴きどころから。", "사람들이 듣고 있는 노래를, 모두 하이라이트부터."],
       ["Worldwide", "En todo el mundo", "No mundo todo", "Dans le monde", "Weltweit", "Nel mondo", "Dünya geneli", "Seluruh dunia", "दुनिया भर में", "世界", "전 세계"],
-      ["By country", "Por país", "Por país", "Par pays", "Nach Land", "Per paese", "Ülkeye göre", "Per negara", "देश के अनुसार", "国別", "국가별"],
+      ["Every chart in one", "Todas las listas en una", "Todas as paradas em uma", "Tous les classements en un", "Alle Charts in einem", "Tutte le classifiche in una", "Bütün listeler bir arada", "Semua tangga lagu jadi satu", "सारे चार्ट एक साथ", "全チャートをひとつに", "모든 차트를 하나로"],
+      ["Updated daily", "Se actualiza a diario", "Atualizada todo dia", "Mis à jour chaque jour", "Täglich aktualisiert", "Aggiornata ogni giorno", "Her gün güncellenir", "Diperbarui tiap hari", "रोज़ अपडेट", "毎日更新", "매일 업데이트"],
+      ["Updated weekly", "Se actualiza cada semana", "Atualizada toda semana", "Mis à jour chaque semaine", "Wöchentlich aktualisiert", "Aggiornata ogni settimana", "Her hafta güncellenir", "Diperbarui tiap minggu", "हर हफ़्ते अपडेट", "毎週更新", "매주 업데이트"],
+      ["NEW", "NUEVA", "NOVA", "NOUVEAU", "NEU", "NUOVA", "YENİ", "BARU", "नया", "新", "신규"],
+      ["BACK", "VUELVE", "VOLTOU", "RETOUR", "WIEDER DA", "RITORNO", "GERİ", "KEMBALI", "वापसी", "再登場", "재진입"],
       ["By genre", "Por género", "Por gênero", "Par genre", "Nach Genre", "Per genere", "Türe göre", "Per genre", "शैली के अनुसार", "ジャンル別", "장르별"],
       ["Any scene", "Cualquier escena", "Qualquer cena", "N’importe quelle scène", "Jede Szene", "Qualsiasi scena", "Her sahne", "Skena apa pun", "कोई भी सीन", "あらゆるシーン", "모든 씬"],
       ["Trending on Spotiky", "Tendencias en Spotiky", "Em alta no Spotiky", "Tendances sur Spotiky", "Im Trend auf Spotiky", "Di tendenza su Spotiky", "Spotiky'de trend olanlar", "Sedang tren di Spotiky", "Spotiky पर ट्रेंडिंग", "Spotikyのトレンド", "Spotiky 인기 급상승"],
@@ -1035,7 +1069,7 @@
       let m;
       if ((m = p.match(/^\/charts\/genre\/([a-z0-9-]{1,40})(?:\/[a-z]{2})?\/?$/i))) return 'genre:' + m[1].toLowerCase();
       if ((m = p.match(/^\/charts\/tag\/([^/]{1,40})\/?$/i))) return 'tag:' + m[1].toLowerCase();
-      if (/^\/charts\/?$/i.test(p)) return 'charts';
+      if (/^\/charts(\/(world|[a-z]{2})(\/[a-z0-9-]{2,30})?)?\/?$/i.test(p)) return 'charts';
       if (/^\/charts\/trending(\/|$)/i.test(p)) return 'trending';
       if ((m = p.match(/^\/charts\/([a-z0-9-]{1,40})\/?$/))) return 'chart:' + m[1];
       if (/^\/album\//i.test(p)) return 'album';
@@ -1741,7 +1775,7 @@
       input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) hideFinds(row); }, 150));
       // leaving the song box shows the song again (after change has tidied it)
       input.addEventListener('blur', () => setTimeout(() => { row.editing = false; updateRowLook(row); }, 0));
-      row.querySelector('.chip').addEventListener('click', () => editRowSong(row));
+      row.querySelector('.chip').addEventListener('click', () => (row.classList.contains('charted') ? playFromRow(row) : editRowSong(row)));
       for (const box of row.querySelectorAll('.times input')) {
         box.addEventListener('input', () => onTimesInput(row));
         box.addEventListener('change', () => tidyTimes(row));
@@ -3034,37 +3068,14 @@
         };
         const ID = /^[A-Za-z0-9]{22}$/;
         box.append(el('h2', null, tr('Charts')), el('p', null, tr('Tap one to play it, each song from its best part.')));
-        const sp = src.spotify;
-        if (sp && sp.world) {
-          const world = el('ul', 'chart-list');
-          if (ID.test(sp.world.top50 || '')) world.append(card('Top 50, worldwide', `/playlist/${sp.world.top50}`, 'Today, from Spotify'));
-          if (ID.test(sp.world.weekly || '')) world.append(card('Top Songs, worldwide', `/playlist/${sp.world.weekly}`, 'This week, from Spotify'));
-          if (ID.test(sp.world.viral || '')) world.append(card('Viral Hits', `/playlist/${sp.world.viral}`, 'Viral and taking off, picked by Spotify’s editors'));
-          box.append(el('h3', null, tr('Worldwide')), world);
-        }
-        if (sp && Array.isArray(sp.countries) && sp.countries.length) {
-          const pick = document.createElement('select');
-          pick.id = 'countryPick';
-          pick.append(new Option('Choose a country', ''));
-          for (const c of sp.countries) if (c && c.name) pick.append(new Option(c.name, c.name));
-          const label = el('label', 'sr-only', tr('Country'));
-          label.htmlFor = pick.id;
-          const shown = el('ul', 'chart-list country-charts');
-          const show = () => {
-            const c = sp.countries.find(x => x.name === pick.value);
-            shown.replaceChildren();
-            if (!c) return;
-            if (ID.test(c.top50 || '')) shown.append(card(`Top 50, ${c.name}`, `/playlist/${c.top50}`, 'Today, from Spotify'));
-            if (ID.test(c.weekly || '')) shown.append(card(`Top Songs, ${c.name}`, `/playlist/${c.weekly}`, 'This week, from Spotify'));
-          };
-          pick.addEventListener('change', show);
-          try {   // start on the visitor's own country, when Spotify has a chart for it
-            const region = (navigator.language || '').split('-')[1];
-            const name = region && new Intl.DisplayNames(['en'], { type: 'region' }).of(region.toUpperCase());
-            if (name && sp.countries.some(x => x.name === name)) pick.value = name;
-          } catch (e) { /* no region */ }
-          show();
-          box.append(el('h3', null, tr('By country')), label, pick, shown);
+        const real = el('ul', 'chart-list real-charts');
+        if (src.countries.length) {
+          box.append(placePicker(src.countries, src.place, place => {
+            try { localStorage.setItem('spotiky-charts-place', place); } catch (e) { /* it asks again next time */ }
+            history.replaceState(history.state, '', chartPath(place));
+            paintPlace(real, place, src.spotify);
+          }), real);
+          paintPlace(real, src.place, src.spotify);
         }
         const status = src.status || {};
         if (Array.isArray(status.genres) && status.genres.length) {
@@ -3127,6 +3138,42 @@
           box.append(el('h3', null, tr('From Spotiky')), ul);
         }
         box.append(link('Make your own playlist', '/'));
+      } else if (src.kind === 'real') {
+        const c = src.chart || {}, place = (src.countries.find(x => x.code === src.place) || {}).name, where = src.place === 'world' ? 'worldwide' : `in ${withThe(place || 'this country')}`;
+        box.append(el('h2', null, c.name ? tr(c.name) : 'Charts'));
+        box.append(placePicker(src.countries, src.place, to => { location.href = chartPath(to, EVERYWHERE.has(src.slug) && !(to === 'world' && /^(apple|itunes)$/.test(src.slug)) ? src.slug : '') + '#play'; }));
+        if (Array.isArray(c.charts) && c.charts.length > 1) {   // the country's other charts, a tap away
+          const chips = el('div', 'chart-chips place-charts');
+          for (const x of c.charts) { const a = link(tr(x.name), chartPath(src.place, x.slug) + '#play'); if (x.slug === src.slug) a.setAttribute('aria-current', 'true'); chips.append(a); }
+          box.append(chips);
+        }
+        if (src.loading) return box.append(el('p', null, 'Opening the chart…'));
+        if (src.error) return box.append(el('p', null, src.error), link(tr('All charts'), chartPath(src.place)));
+        const n = c.items.length, day = at => new Date(at).toLocaleDateString(lang, { month: 'long', day: 'numeric' });
+        const names = (c.of || []).map(x => x.by), together = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : '';
+        const about = { all: `The ${c.total} biggest songs ${where} right now, from ${together}’s charts together.`,
+          spotify: `The ${c.total} most played songs on Spotify ${where}, updated daily.`, 'spotify-week': `The most played songs on Spotify ${where} this week.`,
+          apple: `The ${c.total} most played songs on Apple Music ${where}, updated daily.`, itunes: `The songs people buy most in the iTunes Store ${where}, updated daily.` }[src.slug]
+          || `${c.by}’s weekly chart${c.edition ? ` (${c.edition})` : ''}, from their own Spotify playlist.`;
+        box.append(el('p', null, about + (n < c.total ? ` ${n} of its ${c.total} songs are on Spotify.` : '')
+          + (c.official && c.total < c.size ? ` The playlist has ${c.total} of the chart’s ${c.size} songs, so a place here can be a little higher than on the chart.` : '')));
+        listActions(box, `${c.name}, ${src.place === 'world' ? 'worldwide' : place || ''}`);
+        const how = document.createElement('details');
+        how.append(el('summary', null, 'How this chart is made'));
+        if (src.slug === 'all') how.append(el('p', null, `A song gets points from each of ${together}’s charts it’s on, more the higher it is there: 1 ÷ (10 + its place). The ${c.size} with the most points make the list, and each says its place on every chart.`));
+        else if (/^(apple|itunes)$/.test(src.slug)) how.append(el('p', null, `${c.by} publishes the songs’ names. Each is found on Spotify by its name and artist, with ListenBrainz’s open matching and Spotify’s search; the ones that couldn’t be found are left out, so a number can be skipped.`));
+        how.append(el('p', null, c.since ? `▲ and ▼ say how many places a song moved since ${day(c.since)}.` : 'Spotiky has only just started following this chart: how far songs move shows from its next update.'));
+        if (c.checked) how.append(el('p', null, `Read ${new Date(c.checked).toLocaleString(lang, { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.`));
+        if (c.missing && c.missing.length) {
+          how.append(el('p', null, `Not found on Spotify (${c.missing.length}):`));
+          const ul = el('ul', 'missing-list');
+          for (const m of c.missing) ul.append(el('li', null, `#${m.rank} ${m.title} — ${m.artist}`));
+          how.append(ul);
+        }
+        const links = el('p', 'chart-more');
+        links.append(link(tr('All charts'), chartPath(src.place)));
+        if (/^https:\/\//.test(c.link || '')) links.append(link(`See it at ${c.by}`, c.link, true));
+        box.append(how, links);
       } else if (src.kind === 'genre' || src.kind === 'tag') {
         const itunes = src.kind === 'genre';
         const name = src.name || src.label;
@@ -3373,12 +3420,116 @@
       playPlaylist();
     }
 
-    async function openChartsIndex() {
+    // ---- Real charts: /charts/<country> and /charts/<country>/<chart> ----------------------------------
+    // Spotify's, Apple Music's, iTunes's and the country's official chart, side by side, and all of them as
+    // one (GET /charts and GET /chart). Should the Worker not answer, Spotify's own playlists still open.
+    const EVERYWHERE = new Set(['all', 'spotify', 'apple', 'spotify-week', 'itunes']);   // charts every country has
+    const withThe = name => (/^(United|Netherlands|Philippines|Czech R|Dominican R)/.test(name) ? 'the ' + name : name);   // in the United States
+    const chartPath = (place, slug) => `/charts/${place}` + (slug ? '/' + slug : '');
+    function startPlace(countries) {   // the country picked last, else the browser's own, else the world
+      let kept = null;
+      try { kept = localStorage.getItem('spotiky-charts-place'); } catch (e) { /* the browser's, then */ }
+      const region = ((navigator.language || '').split('-')[1] || '').toLowerCase();
+      return [kept, region].find(x => x === 'world' || (x && countries.some(c => c.code === x))) || 'world';
+    }
+    function placePicker(countries, place, onPick) {
+      const pick = document.createElement('select'), label = el('label', 'sr-only', tr('Country')), line = el('div', 'chart-country');
+      pick.id = 'countryPick';
+      label.htmlFor = pick.id;
+      pick.append(new Option(tr('Worldwide'), 'world'));
+      for (const c of countries) if (c && c.name && c.code) pick.append(new Option(c.name, c.code));
+      pick.value = place;
+      pick.addEventListener('change', () => onPick(pick.value));
+      line.append(label, pick);
+      return line;
+    }
+    // How far a song moved: ▲2, ▼1, NEW, BACK, or nothing when there's nothing to compare with
+    function moveBadge(move) {
+      if (move == null) return null;
+      const [kind, text, said] = move === 'new' ? ['new', tr('NEW'), 'new on the chart'] : move === 'back' ? ['new', tr('BACK'), 'back on the chart']
+        : move > 0 ? ['up', '▲' + move, `up ${move}`] : move < 0 ? ['down', '▼' + -move, `down ${-move}`] : ['same', '=', 'same place'];
+      const b = el('span', 'mv ' + kind, text);
+      b.setAttribute('aria-label', said);
+      b.title = said;
+      return b;
+    }
+    function realCard(place, c) {
+      const li = el('li', c.slug === 'all' ? 'cc-first' : c.top ? '' : c.href ? 'cc-plain' : 'cc-wait'), a = el('a'), words = el('span', 'cc-words');
+      a.href = (c.href || chartPath(place, c.slug)) + '#play';
+      if (!c.href) {
+        const pic = el('span', 'cc-pic');
+        if (/^https:\/\//.test(c.cover || '')) { const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.src = c.cover; pic.append(img); }
+        a.append(pic);
+      }
+      const from = (c.of || []).map(x => x.by).join(' + ');
+      words.append(el('b', null, tr(c.name)), el('span', 'cc-when', c.when || from || tr(c.every === 'week' ? 'Updated weekly' : 'Updated daily') + (c.edition ? ` · ${c.edition}` : '')));
+      if (c.top) {
+        const ol = el('ol');
+        for (const s of c.top) {
+          const one = el('li'), title = el('span', 't', s.title + ' '), badge = moveBadge(s.move);
+          title.append(el('i', null, s.artist));
+          one.append(el('span', 'n', String(s.rank)), title);
+          if (badge && s.move !== 0) one.append(badge);
+          ol.append(one);
+        }
+        words.append(ol);
+      }
+      a.append(words, el('span', 'chart-go', '▶'));
+      li.append(a);
+      return li;
+    }
+    async function paintPlace(ul, place, spotify, again = 0) {
+      ul.dataset.place = place;
+      const sp = spotify && (place === 'world' ? spotify.world : (spotify.countries || []).find(c => c.code === place)) || {};
+      const own = (id, name, when) => (/^[A-Za-z0-9]{22}$/.test(id || '') ? [{ href: `/playlist/${id}`, name, when }] : []);
+      const extra = own(sp.viral, 'Viral Hits', 'Picked by Spotify’s editors');
+      if (!again) ul.replaceChildren(...['Spotify Top 50', 'Spotify Top Songs'].map((name, i) => realCard(place, { slug: i ? 'spotify-week' : 'spotify', name, every: i ? 'week' : 'day' })));
+      const { ok, data } = await getWorker('/charts?place=' + place).catch(() => ({ ok: false }));
+      if (ul.dataset.place !== place || !ul.isConnected) return;
+      if (!ok || !Array.isArray(data.charts)) {
+        if (!again) ul.replaceChildren(...[...own(sp.top50, 'Spotify Top 50', tr('Updated daily')), ...own(sp.weekly, 'Spotify Top Songs', tr('Updated weekly')), ...extra].map(c => realCard(place, c)));
+        return;
+      }
+      ul.replaceChildren(...[...data.charts.filter(c => c && c.slug && !c.down), ...extra].map(c => realCard(place, c)));
+      if (data.charts.some(c => c.loading) && again < 6) setTimeout(() => { if (ul.dataset.place === place && ul.isConnected) paintPlace(ul, place, spotify, again + 1); }, 4000);
+    }
+    // A chart's row: its place and how far it moved, and on the chart of every chart, its place on each
+    function chartRow(row, it, names) {
+      row.classList.add('charted');
+      const place = el('div', 'place'), badge = moveBadge(it.move);
+      place.append(el('b', null, String(it.rank)));
+      if (badge) place.append(badge);
+      row.prepend(place);
+      if (!it.on) return;
+      row.querySelector('.info').before(el('div', 'on-charts', Object.entries(it.on).map(([slug, n]) => `${names.get(slug) || slug} ${n}`).join(' · ')));
+    }
+    async function openRealChart(place, slug) {
+      addRow('');
+      const spotify = await getJson('/charts/spotify.json');
+      const shown = { kind: 'real', place, slug, countries: spotify && Array.isArray(spotify.countries) ? spotify.countries : [] };
+      showSource({ ...shown, loading: true });
+      setStatus('Opening the chart…');
+      let { ok, data } = await getWorker(`/chart?place=${place}&chart=${encodeURIComponent(slug)}`);
+      if (!ok && data && data.ask === 'apple') {   // Apple didn't answer the Worker: this browser asks it
+        const own = await genreByBrowser('all', place, data);
+        if (own.ok && Array.isArray(own.data.items)) { ok = true; data = { ...own.data, slug, name: 'iTunes Top 100', by: 'iTunes Store', every: 'day', size: 100, checked: Date.now() }; }
+      }
+      if (!ok || !data || !Array.isArray(data.items) || !data.items.length) {
+        showSource({ ...shown, error: (data && data.error) || 'Couldn’t open this chart right now. Try again in a minute.' });
+        setStatus(controller ? readyText() : 'Waiting for player…');
+        return;
+      }
+      const names = new Map((data.of || []).map(x => [x.slug, x.by]));
+      await showChart('real', data, chartPath(place, slug), () => '', (row, it) => chartRow(row, it, names));
+      showSource({ ...shown, chart: data });
+    }
+
+    async function openChartsIndex(place = '') {
       document.body.classList.add('charts-index');
       addRow('');
       const [index, spotify, status] = await Promise.all([getJson('/charts/index.json'), getJson('/charts/spotify.json'), genreStatus()]);
-      showSource({ kind: 'charts', charts: index && Array.isArray(index.charts) ? index.charts : [], spotify,
-        countries: spotify && Array.isArray(spotify.countries) ? spotify.countries : [], status });
+      const countries = spotify && Array.isArray(spotify.countries) ? spotify.countries : [];
+      showSource({ kind: 'charts', charts: index && Array.isArray(index.charts) ? index.charts : [], spotify, countries, status, place: place || startPlace(countries) });
     }
 
     // What the Worker can chart: Apple's genres, and whether Last.fm tags are on
@@ -3395,7 +3546,7 @@
     // The visitor's country by their browser's language region, or the charts page's picker
     function pickedCountry() {
       const pick = document.getElementById('countryPick');
-      if (pick && pick.value) return { name: pick.value };
+      if (pick && pick.value && pick.value !== 'world') return { code: pick.value };
       const region = (navigator.language || '').split('-')[1];
       return region ? { code: region.toLowerCase() } : {};
     }
@@ -3407,7 +3558,7 @@
       return { code: 'us', name: 'the United States', instead: c ? c.name : null };
     }
 
-    async function showChart(kind, data, path, note = null) {
+    async function showChart(kind, data, path, note = null, dress = null) {
       const items = data.items.filter(it => it && /^[A-Za-z0-9]{22}$/.test(it.id || '')).slice(0, 100);
       primeNames(items.filter(it => it.title));
       rowsEl.replaceChildren();
@@ -3415,6 +3566,7 @@
         const row = addRow(it.id);
         row.note = note ? note(it) : `#${Number.isInteger(it.rank) ? it.rank : i + 1}`;
         refreshNote(row);
+        if (dress) dress(row, it);
         return row;
       });
       addRow('');
@@ -3482,7 +3634,7 @@
     // any page do, and the Worker matches the songs to Spotify's (POST /genre).
     async function genreByBrowser(slug, country, asked) {
       const fail = { ok: false, status: 503, data: { error: asked.error } };
-      if (!/^https:\/\/itunes\.apple\.com\/[a-z]{2}\/rss\/topsongs\/limit=100\/genre=\d+\/json$/.test(asked.feed || '')) return fail;
+      if (!/^https:\/\/itunes\.apple\.com\/[a-z]{2}\/rss\/topsongs\/limit=100(?:\/genre=\d+)?\/json$/.test(asked.feed || '')) return fail;
       try {
         const res = await fetch(asked.feed);
         if (res.status === 400 || res.status === 404) return { ok: false, status: 404, data: { error: 'Apple has no iTunes Store in that country' } };
@@ -4605,6 +4757,8 @@
     function initEditor() {
       const path = decodeSafe(location.pathname);
       if (/^\/charts\/?$/i.test(path)) return openChartsIndex();
+      const real = path.match(/^\/charts\/(world|[a-z]{2})(?:\/([a-z0-9-]{2,30}))?\/?$/i);
+      if (real) return real[2] ? openRealChart(real[1].toLowerCase(), real[2].toLowerCase()) : openChartsIndex(real[1].toLowerCase());
       const genre = path.match(/^\/charts\/genre\/([^/]{1,120}?)(?:\/([a-z]{2}))?\/?$/i);
       if (genre) return openGenreChart(genre[1].replace(/\+/g, ' '), (genre[2] || '').toLowerCase());
       const tag = path.match(/^\/charts\/tag\/([^/]{1,120})\/?$/i);
