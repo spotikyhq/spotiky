@@ -11,7 +11,8 @@ deployed with `wrangler.jsonc`. Everything in `dev/` is for building and testing
     cp index.html 404.html
 
 When `collection.js` or `live.js` changes, bump `COLLECTION_JS = '/collection.js?v=…'` or
-`LIVE_JS = '/live.js?v=…'` in `index.html` so browsers don't keep the old copy.
+`LIVE_JS = '/live.js?v=…'` in `index.html` so browsers don't keep the old copy; for `party.js` and
+`party-core.js`, bump `PARTY_JS` and `PARTY_CORE_JS` in `live.js`.
 
 ## After changing the Worker
 
@@ -30,7 +31,11 @@ Worker (Node 22+, no installs; a stand-in D1 database runs the real SQL). The te
 of the template, without the `/audio` route:
 
     python3 -I dev/codedata/build_worker.py dev/tests/worker/worker.mjs
-    cd dev/tests/worker && for t in test test_ids test_share test_accounts test_collection test_previews test_profiles test_spotify test_spotify_proof test_hooks test_genres test_party test_trending test_search test_live; do node $t.mjs; done
+    cd dev/tests/worker && for t in test test_ids test_share test_accounts test_collection test_previews test_profiles test_spotify test_spotify_proof test_hooks test_genres test_party test_trending test_search test_live test_party_mode; do node $t.mjs; done
+
+Party Mode's mixing (`party-core.js`), on its own:
+
+    node dev/tests/test_party_core.mjs
 
 Browser (Playwright and Chrome):
 
@@ -43,9 +48,11 @@ Browser (Playwright and Chrome):
     NODE_PATH=$(npm root -g) node e2e_bestparts.mjs ../.. [screenshot-folder]
     NODE_PATH=$(npm root -g) node e2e_party.mjs ../.. [screenshot-folder]
     NODE_PATH=$(npm root -g) node e2e_live.mjs ../.. [screenshot-folder] [archivo.woff2]
+    NODE_PATH=$(npm root -g) node e2e_party_mode.mjs ../.. [screenshot-folder] [archivo.woff2]
+    NODE_PATH=$(npm root -g) node e2e_quick.mjs ../.. [screenshot-folder] [archivo.woff2]
     NODE_PATH=$(npm root -g) node e2e_autostart.js ../../index.html
 
-`e2e_collection.mjs`, `e2e_profile.mjs`, `e2e_bestparts.mjs`, `e2e_party.mjs` and `e2e_live.mjs` run the page
+`e2e_collection.mjs`, `e2e_profile.mjs`, `e2e_bestparts.mjs`, `e2e_party.mjs`, `e2e_live.mjs`, `e2e_party_mode.mjs` and `e2e_quick.mjs` run the page
 against the real Worker code, so they need the `worker.mjs` build above. `e2e_live.mjs` can measure the
 posters with their own typeface when it's given the file (`archivo-latin-wdth-normal.woff2` from the npm package
 `@fontsource-variable/archivo`).
@@ -81,7 +88,7 @@ Rows say where a best part came from: "picked by 3 listeners", "the chorus", or 
 hear, and the host plays them. It's made for an artist picking an encore or a setlist with their fans, a
 streamer whose viewers send songs, someone looking for new music, and parties. All of it is `live.js`
 and the "Live rooms" part of the Worker (`POST /live/open`, `GET /live/room`, `POST /live/send`,
-`POST /live/host`; tables `rooms`, `room_songs`, `room_sends`, `room_blocks`).
+`POST /live/host`; tables `rooms`, `room_songs`, `room_sends`, `room_blocks`, `room_skips`).
 
 - **A room** takes any song on Spotify, or only the songs of one artist (their ten most played), album or
   playlist. What most people ask for comes first, set to the part most of them picked. Parts people pick
@@ -119,6 +126,70 @@ host's controls are in English for now.
 
 `spotiky.com/artist/ID` (or `open.spotiky.com/artist/ID`) opens an artist's ten most played songs, each at
 its best part, the way `/album/ID` and `/playlist/ID` do, with a link that opens a room with them.
+
+## Party Mode
+
+`spotiky.com/party`: someone pastes a long playlist's link (what Share → Copy link gives, on a phone too)
+and gets a short mix of its best parts: "2,500 songs? Here's 58 minutes of the good parts." Then they
+start the party, which is a live room with the mix as its list. `party.js` is the page, `party-core.js`
+the mixing (no page or network in it, so the tests use it as it is), and live.js has the party parts of
+rooms. In the Worker it's the "Party Mode" parts.
+
+- **Where the songs come from**, tried in this order, each step down by itself. The page always says which
+  one it has and how many songs that is.
+  1. Spotify's Web API by way of the Worker (`GET /spotify/playlist`, then `GET /spotify/playlist/page` for
+     each 100), with the search app's keys: client credentials, nobody signs in. Pages are kept for the
+     list's snapshot (`lists`, `list_pages`), so a list is read from Spotify once until it changes. Since
+     Spotify's change of 8 December 2026 the API reads any public playlist; Spotify's own (editorial ones,
+     Discover Weekly) answer 404. 3,000 songs at most. `SPOTIFY_API_ENABLED=off` (or false, 0, no)
+     switches this off; without the search app's keys it's off too. The Web API's Personal tier is for
+     non-commercial use, with quotas per developer account; a bigger launch needs Spotify's Business tier.
+  2. The playlist's embed page: its first 100 (`GET /spotify/list`).
+  3. Song links pasted from Spotify's app or open.spotify.com (select all, copy). With the Web API they're
+     looked up 50 at a time (`GET /spotify/tracks`); without it, only the songs the mix takes, as it takes them.
+- **Health**: `GET /spotify/health` reads a public playlist (`HEALTH_LIST`, "Spotify Web API Testing
+  playlist", 5 songs, seen 24 December 2026). The answer is kept 30 minutes (2 when Spotify only seemed
+  busy), and while it says no, the page goes straight to the embed page.
+- **The mix**: the seed (six letters and digits, `?s=` in the link) drives mulberry32, so a link always
+  makes the same mix. Repeats go first: the same ID, then the same title and first artist ("- 2011
+  Remaster" and "(feat. …)" don't make another song; a remix or a live take does). The list is cut into as
+  many runs as there are clips and one song is taken from each, in the seed's order, so a mix comes from
+  the whole list. Artists not in the mix yet come first, then at most 2 songs an artist and 1 an album
+  (its ID, or the end of its cover's address, which is the same for every size).
+- **The order**: a fifth to warm up, three fifths at the peak, a fifth to cool down. There's no tempo to
+  go by, so a song's score stands for its energy: Spotify's popularity when the API gives it (it stopped
+  in February 2026), else where it is among its artist's ten most played (`GET /spotify/hits`, from artists'
+  embed pages, kept a week in `artist_tops`). Its place in the list decides between songs with the same
+  score which go to the peak. With nothing to rank by (no scores, or all the same) it's a plain shuffle,
+  and the page says so. No artist plays twice in a row where that can be helped. Songs already played stay
+  where they were and never come again when more of the list arrives.
+- **Length**: clips × (clip + 1.2 seconds): 150 clips of 22 seconds is 58 minutes. A room holds 500 songs,
+  so a mix does too.
+- **Clean versions only**: a song Spotify marks explicit is swapped for a clean version found with
+  Spotify's search (the same title and first artist, not explicit), or left out. Songs nothing says
+  either way about are left out too, and the page says how many.
+- **The party**: `POST /live/open` with `list: { type: "party", … }` and the songs in order. Each song plays
+  `clip` seconds (15, 22 or 30) from where its best part starts. Guests can vote to skip the song that's
+  on (`POST /live/send { skip: true }`, table `room_skips`, 3 votes unless the host changes it); the host's
+  page moves on by itself, unless the host presses Keep it on. A party can start at a time: guests and
+  the screen count down, and the host's page starts it once the host has pressed Start by itself then (a
+  page can't start a sound before someone presses something on it).
+- **No crossfade**: the controller of Spotify's embed player has nothing for the volume (checked December
+  2026), so songs can't fade into each other. The next one waits loaded in the second player instead and
+  starts in about a second.
+- **The link preview** of `/party/<ID>?n=&c=` says "2,500 songs? Here's 58 minutes of the good parts.",
+  with a 600×315 picture the Worker draws (`/party/<ID>/card.png`, kept a day in Cloudflare's cache): the
+  size apps show large, and a bigger one takes too much of the 10 ms a request gets on the free plan
+  (this one takes 2 to 4 ms once the Worker is warm, measured in Node). The letters are drawn once by
+  `dev/codedata/build_card_font.py` (Archivo, SIL Open Font License) into `out/card-font.json`, and the
+  Worker sets them into a PNG of 16 shades of two poster colors. It only counts what Party Mode can read: the
+  Web API's total (3,000 at most), else the embed page's 100. A playlist name with letters the picture
+  doesn't have is left off the picture.
+- **Short links**: `GET /spotify/resolve?url=https://spotify.link/…` finds where one of Spotify's short
+  links goes. It hasn't been tried with a real one yet.
+
+The page and the guests' party words are in the site's languages (`PARTY_WORDS` in `party.js`); the host's
+new controls are in English, like the rest of the host's page.
 
 ## Search by name
 
@@ -253,6 +324,22 @@ same blanks and links as the English.
 - **Any scene**: Last.fm tags, for what Apple doesn't chart (nightcore, VTuber, phonk…).
 - **Trending on Spotiky**: what listeners here played most, shown once anything has been counted.
 - **From Spotiky**: charts researched by hand, below.
+
+Every chart on the charts page links to itself with `#play`, so one tap opens it and plays it (the page
+reads the `#` when it opens, as putting the list's address up drops it). At the top of a chart, and of
+a Spotify playlist, album or artist, are **Play** and **Open a live room**. That opens a room in one tap,
+with no form: the list's songs in order as the room's list (`POST /live/open` with list type `songs`),
+anyone can send a song, songs play one after another on this device, and the host's page opens with
+`?start=1`, which starts the first song by itself. Where the browser wants a tap on that page first,
+Play it is the button to press. The room's players fold away while they have nothing loaded.
+
+## The front page
+
+Five lines, each with a picture beside it, like a deck's slides: any song from any second, whole
+playlists, the charts, live rooms and Party Mode. The pictures are small SVG drawings in the room
+posters' colors, in `index.html`. The first two lines are about the box under them; the other three
+link to their pages. Over a list from somewhere (a chart, a Spotify playlist), and over a long list,
+the lines step aside so the list comes first.
 
 ### Genre and scene charts
 

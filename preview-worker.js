@@ -36,6 +36,15 @@
 //   GET  /live/room?code=k7m2&rev=12   the room, or { same: true } when nothing changed since rev 12
 //   POST /live/send           { code, me, track, start, end, picked, name }: someone asks for a song, at the part they want
 //   POST /live/host           { code, key, do, … }: the host plays, keeps, pins or removes songs, and runs the room
+// Party Mode: spotiky.com/party, a short mix of a long playlist's best parts (see "Party Mode")
+//   GET  /spotify/playlist?id=ID               a whole public playlist by way of Spotify's Web API: { name, total, snapshot, pages }
+//   GET  /spotify/playlist/page?id=&snapshot=&page=   its songs, 100 a page
+//   GET  /spotify/tracks?ids=A,B               up to 50 songs from the Web API, for a pasted list
+//   GET  /spotify/health                       whether the Web API reads public playlists right now
+//   GET  /spotify/hits?artists=A,B             each artist's ten most played songs, to rank a mix by
+//   GET  /spotify/resolve?url=…                where a spotify.link short link goes
+//   POST /live/open { list: { type: "party", … }, songs, clip, skips, startAt }   a party room with the mix as its list
+//   POST /live/send { code, me, skip: true }   a guest asks to skip the song that's on
 // Playlists
 //   GET  /playlist?id=5mh     a saved playlist: { id, items, labels, mine }
 //   POST /playlist/suggest    { items } -> an ID and a set of four labels for the playlist
@@ -73,6 +82,10 @@
 //                   secret (a secret): search by name (GET /search) then asks Spotify itself, and genre
 //                   charts find brand-new songs (ListenBrainz knows most others). Without them, search
 //                   goes by way of Apple and ListenBrainz. Its own pair, so it doesn't switch on account linking.
+//                   Party Mode reads whole playlists with the same pair, through Spotify's Web API.
+//   SPOTIFY_API_ENABLED  optional, on when unset: "off" (or false, 0, no) stops Party Mode from asking
+//                   Spotify's Web API for playlists. Party Mode then works from each playlist's first 100
+//                   songs and from pasted lists, and says so.
 //   LRCLIB_APP_ID, LRCLIB_KEY  optional: a registered LRCLIB server app (lrclib.net) gets more
 //                   lyrics look-ups a minute than an anonymous one. Best parts work without them.
 //   SPOTIFY_LINK_ID the Spotify app's Client ID, for linking Spotify accounts (not a secret; leave it
@@ -734,6 +747,12 @@ const ROUTES = {
   "POST /claim": claim,
   "GET /hook": getHook,
   "GET /spotify/list": spotifyList,
+  "GET /spotify/playlist": apiPlaylist,
+  "GET /spotify/playlist/page": apiPlaylistPage,
+  "GET /spotify/tracks": apiTracks,
+  "GET /spotify/health": apiHealth,
+  "GET /spotify/hits": artistHits,
+  "GET /spotify/resolve": resolveLink,
   "GET /genre": genreChart,
   "POST /genre": genreFromBrowser,
   "GET /tag": tagChart,
@@ -898,6 +917,18 @@ const SCHEMA = [
      "end" INTEGER NOT NULL, picked INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, PRIMARY KEY (room, track, who))`,
   `CREATE INDEX IF NOT EXISTS room_sends_by_who ON room_sends (room, who)`,
   `CREATE TABLE IF NOT EXISTS room_blocks (room TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (room, who))`,
+  // Party rooms: who asked to skip a song while it played ("at" is when it started)
+  `CREATE TABLE IF NOT EXISTS room_skips (room TEXT NOT NULL, track TEXT NOT NULL, at INTEGER NOT NULL, who TEXT NOT NULL, PRIMARY KEY (room, at, who))`,
+  // Party Mode: a playlist as the Web API gave it, and its pages of 100 songs for that snapshot (Spotify's
+  // version of the list), kept until the list changes
+  `CREATE TABLE IF NOT EXISTS lists (id TEXT PRIMARY KEY, snapshot TEXT NOT NULL, name TEXT, by TEXT, image TEXT, total INTEGER NOT NULL, at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS list_pages (list TEXT NOT NULL, snapshot TEXT NOT NULL, page INTEGER NOT NULL, tracks TEXT NOT NULL, at INTEGER NOT NULL,
+     PRIMARY KEY (list, snapshot, page))`,
+  `CREATE INDEX IF NOT EXISTS list_pages_by_at ON list_pages (at)`,
+  // How a check of something Spotiky depends on went (name "api": GET /spotify/health)
+  `CREATE TABLE IF NOT EXISTS checks (name TEXT PRIMARY KEY, ok INTEGER NOT NULL, why TEXT, at INTEGER NOT NULL, until INTEGER NOT NULL)`,
+  // An artist's ten most played songs on Spotify (GET /spotify/hits)
+  `CREATE TABLE IF NOT EXISTS artist_tops (artist TEXT PRIMARY KEY, tracks TEXT NOT NULL, at INTEGER NOT NULL)`,
 ];
 
 // Columns added to tables after they were first made. Each runs once; one already there is skipped.
@@ -905,6 +936,8 @@ const COLUMNS = [
   ["profiles", "show_spotify", "INTEGER NOT NULL DEFAULT 0"],
   ["profiles", "show_listening", "INTEGER NOT NULL DEFAULT 0"],
   ["spotify_links", "via", "TEXT NOT NULL DEFAULT 'signin'"],   // 'signin' (has tokens) or 'playlist' (proved with a code)
+  ["songs", "explicit", "INTEGER"],    // 1 when Spotify marks the song explicit, 0 when not, NULL when it hasn't said
+  ["songs", "artist_id", "TEXT"],      // the first artist's Spotify ID
 ];
 
 async function upgradeDB(db) {
@@ -3153,6 +3186,8 @@ function spotifyListReply(type, id, e) {
       title: String(t.title || "").slice(0, 200),
       artist: String(t.subtitle || "").slice(0, 200),
       duration: Math.round((Number(t.duration) || 0) / 1000) || null,
+      explicit: typeof t.isExplicit === "boolean" ? t.isExplicit : null,
+      ...(t.isPlayable === false ? { unplayable: true } : {}),
     });
     if (tracks.length >= 100) break;
   }
@@ -3450,6 +3485,303 @@ async function listenBrainzIds(songs) {
   }
 }
 
+// ---- Party Mode: whole playlists, read through Spotify's Web API --------------------------------------
+// spotiky.com/party/<playlist ID> turns a long playlist into a short mix of its best parts. The mixing
+// (shuffle, trim, order) happens in the browser, in party-core.js; the Worker reads the list. The page
+// tries these by itself, in this order, and always says which one it got and how many songs:
+//   1. Spotify's Web API: the whole list, 100 songs a request, with the search app's keys (client
+//      credentials, so nobody signs in). Since Spotify's change of 8 December 2026 the API reads any
+//      playlist its owner made public; Spotify's own playlists (its editorial ones, Discover Weekly)
+//      still answer 404. Off with SPOTIFY_API_ENABLED=off, and off without the keys.
+//   2. The playlist's embed page: its first 100 songs (GET /spotify/list).
+//   3. Song links pasted from Spotify's player (select all, copy).
+// A list's pages are kept for its snapshot (Spotify's version of the list), so 2,500 songs cost
+// Spotify 25 requests once, and none again until someone changes the playlist.
+const HEALTH_LIST = "3cEYpjA9oz9GiPac4AsH4n";   // "Spotify Web API Testing playlist" by JMPerez: public, 5 songs (seen 24 December 2026)
+const API_PAGE = 100, API_MOST = 3000;          // songs a request, and the most read from one playlist
+const LIST_KEEP = 10 * MINUTE, PAGE_KEEP = 30 * DAY, HEALTH_KEEP = 30 * MINUTE, HEALTH_RETRY = 2 * MINUTE;
+const LISTS_PER_HOUR = 60, TRACKS_PER_HOUR = 400;
+const API_OFF = {
+  off: "Spotiky's use of Spotify's Web API is switched off (SPOTIFY_API_ENABLED)",
+  keys: "Spotiky has no Spotify app keys set up (SPOTIFY_SEARCH_ID and SPOTIFY_SEARCH_SECRET)",
+  down: "Spotify's Web API isn't reading playlists for Spotiky right now",
+  refused: "Spotify's sign-in for apps turned Spotiky's app away",
+  hidden: "Spotify's Web API shows this playlist without its songs",
+  changed: "Spotify's Web API answered in a way Spotiky doesn't know",
+};
+const apiOff = env => (/^(?:off|false|0|no)$/i.test(String(env.SPOTIFY_API_ENABLED ?? "").trim()) ? "off" : searchApp(env) ? null : "keys");
+const offReply = off => json({ off, why: API_OFF[off], error: API_OFF[off] }, 503, NO_STORE);
+const busyReply = wait => json({ error: "Spotify asked Spotiky to slow down. Trying again…", busy: true, wait: wait || 5 }, 429, { ...NO_STORE, "Retry-After": String(wait || 5) });
+const slowReply = () => json({ error: "Spotify isn't answering right now. Try again in a moment.", busy: true }, 502, NO_STORE);
+const ITEM_FIELDS = "id,name,type,is_local,is_playable,duration_ms,explicit,popularity,artists(id,name),album(id,images)";
+
+// One request to the Web API with the search app's token → { status, data, wait }. A token Spotify
+// refuses is made again once; its sign-in saying no comes out as SearchStop.
+async function apiGet(env, path) {
+  for (let tries = 0; ; tries++) {
+    const token = await spotifyAccess(env);
+    const res = await fetch(SPOTIFY_API + path, { headers: { Authorization: `Bearer ${token}` } });
+    if (res.status === 401 && !tries) { searchToken = null; continue; }
+    const wait = Math.min(Number(res.headers.get("Retry-After")) || 0, 120) || null;
+    return { status: res.status, data: res.ok ? await res.json().catch(() => null) : null, wait };
+  }
+}
+
+// A song from the Web API → what a mix needs of it, or null for a podcast episode or a file on
+// someone's computer
+function apiSong(t) {
+  if (!t || (t.type && t.type !== "track") || t.is_local || !ID_RE.test(String(t.id || ""))) return null;
+  const artists = Array.isArray(t.artists) ? t.artists.filter(a => a && a.name) : [];
+  const album = t.album && typeof t.album === "object" ? t.album : {};
+  const covers = (Array.isArray(album.images) ? album.images : []).filter(i => i && SPOTIFY_IMAGE_RE.test(i.url || "")).sort((a, b) => (a.width || 0) - (b.width || 0));
+  const cover = covers.find(i => (i.width || 0) >= 250) || covers[covers.length - 1];
+  return {
+    id: t.id,
+    title: String(t.name || "").slice(0, 200) || "A song",
+    artist: artists.map(a => a.name).join(", ").slice(0, 200) || null,
+    artistId: ID_RE.test(String((artists[0] || {}).id || "")) ? artists[0].id : null,
+    album: ID_RE.test(String(album.id || "")) ? album.id : null,
+    image: cover ? cover.url : null,
+    duration: Number.isFinite(t.duration_ms) ? Math.round(t.duration_ms / 1000) : null,
+    explicit: typeof t.explicit === "boolean" ? t.explicit : null,
+    popularity: Number.isFinite(t.popularity) ? t.popularity : null,
+    ...(t.is_playable === false ? { unplayable: true } : {}),
+  };
+}
+const listReply = row => ({
+  id: row.id, name: row.name || "", by: row.by || "", image: row.image ? { url: row.image } : null, total: row.total, snapshot: row.snapshot,
+  pages: Math.ceil(Math.min(row.total, API_MOST) / API_PAGE), most: API_MOST, via: "api",
+});
+
+// GET /spotify/playlist?id=ID → { id, name, by, image, total, snapshot, pages, most, via: "api" };
+// 503 { off, why } when the API can't be used, 404 { missing: true } when it doesn't show this playlist
+async function apiPlaylist({ url, request, env }) {
+  const id = String(url.searchParams.get("id") || "");
+  if (!ID_RE.test(id)) return json({ error: "That isn't a Spotify playlist" }, 400);
+  const off = apiOff(env);
+  if (off) return offReply(off);
+  if (!env.DB) return notSetUp();
+  const db = env.DB, now = Date.now();
+  const kept = await db.prepare("SELECT * FROM lists WHERE id = ?").bind(id).first();
+  if (kept && now - kept.at < LIST_KEEP) return json(listReply(kept), 200, NO_STORE);
+  const health = await db.prepare("SELECT * FROM checks WHERE name = 'api'").first();
+  if (health && !health.ok && health.until > now) return offReply("down");
+  if (!(await allow(db, "lists:" + (await ipKey(request, env)), LISTS_PER_HOUR, HOUR))) {
+    return json({ error: "Too many playlists opened from here. Try again in a while." }, 429);
+  }
+  let got;
+  try {
+    got = await apiGet(env, `/playlists/${id}?fields=${encodeURIComponent("name,snapshot_id,owner(display_name),images,items(total),tracks(total)")}`);
+    if (got.status === 400) got = await apiGet(env, `/playlists/${id}`);   // a field Spotify no longer knows
+  } catch (err) {
+    if (err instanceof SearchStop) return offReply("refused");
+    throw err;
+  }
+  if (got.status === 404 || got.status === 403) {   // not this list (private, deleted or Spotify's own), or no list at all?
+    if (!(await apiHealthOf(env, db)).ok) return offReply("down");
+    return json({ missing: true, error: "Spotify's Web API doesn't show this playlist" }, 404, NO_STORE);
+  }
+  if (got.status === 429) return busyReply(got.wait);
+  const d = got.data;
+  if (!d) return slowReply();
+  const total = [d.items, d.tracks].map(x => x && x.total).find(Number.isInteger);
+  if (total == null || typeof d.snapshot_id !== "string" || !d.snapshot_id) return offReply("changed");
+  const images = (Array.isArray(d.images) ? d.images : []).filter(i => i && SPOTIFY_IMAGE_RE.test(i.url || "")).sort((a, b) => (b.width || 0) - (a.width || 0));
+  const image = images.find(i => (i.width || 0) <= 640) || images[0];
+  const row = { id, snapshot: d.snapshot_id.slice(0, 200), name: String(d.name || "").slice(0, 200), by: String((d.owner && d.owner.display_name) || "").slice(0, 200),
+    image: image ? image.url : null, total, at: now };
+  await db.batch([
+    db.prepare(`INSERT INTO lists (id, snapshot, name, by, image, total, at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+      snapshot = excluded.snapshot, name = excluded.name, by = excluded.by, image = excluded.image, total = excluded.total, at = excluded.at`)
+      .bind(row.id, row.snapshot, row.name, row.by, row.image, row.total, row.at),
+    db.prepare("DELETE FROM list_pages WHERE (list = ? AND snapshot != ?) OR at < ?").bind(id, row.snapshot, now - PAGE_KEEP),
+  ]);
+  return json(listReply(row), 200, NO_STORE);
+}
+
+// A page of a playlist's songs. "items" is the Web API's name for them since February 2026; an
+// answer of 404 tries the name before it once, and whichever works is used from then on.
+let itemsPath = "items";
+async function apiItems(env, id, offset, limit = API_PAGE) {
+  const ask = (path, fields) => apiGet(env, `/playlists/${id}/${path}?offset=${offset}&limit=${limit}${fields ? "&fields=" + encodeURIComponent(fields) : ""}`);
+  let got = await ask(itemsPath, `items(item(${ITEM_FIELDS}),track(${ITEM_FIELDS})),total`);
+  if (got.status === 400) got = await ask(itemsPath, "");   // a field Spotify no longer knows
+  if (got.status === 404) {
+    const other = itemsPath === "items" ? "tracks" : "items", again = await ask(other, "");
+    if (again.status === 200) { itemsPath = other; return again; }
+  }
+  return got;
+}
+const songsOfItems = (items, from) => {
+  const out = [];
+  items.forEach((x, i) => { const s = apiSong(x && (x.item || x.track)); if (s) out.push({ ...s, at: from + i }); });
+  return out;
+};
+
+// GET /spotify/playlist/page?id=ID&snapshot=S&page=N → { page, tracks: [{ id, title, artist, artistId,
+// album, image, duration, explicit, popularity, at }] }: songs N×100 to N×100+99, "at" their place in
+// the playlist (from 0). Only for a playlist opened with GET /spotify/playlist, at its snapshot.
+async function apiPlaylistPage({ url, env }) {
+  const id = String(url.searchParams.get("id") || ""), snapshot = String(url.searchParams.get("snapshot") || ""), page = Number(url.searchParams.get("page"));
+  if (!ID_RE.test(id) || !snapshot || snapshot.length > 200 || !Number.isInteger(page) || page < 0 || page >= API_MOST / API_PAGE) {
+    return json({ error: "Ask for a page of a playlist: its ID, snapshot and page" }, 400);
+  }
+  const off = apiOff(env);
+  if (off) return offReply(off);
+  if (!env.DB) return notSetUp();
+  const db = env.DB;
+  const have = await db.prepare("SELECT tracks FROM list_pages WHERE list = ? AND snapshot = ? AND page = ?").bind(id, snapshot, page).first();
+  if (have) return json({ page, tracks: parseList(have.tracks) || [] }, 200, { "Cache-Control": "public, max-age=86400" });
+  const list = await db.prepare("SELECT snapshot, total FROM lists WHERE id = ?").bind(id).first();
+  if (!list || list.snapshot !== snapshot) return json({ error: "This playlist has changed since it was opened. Open it again.", changed: true }, 409, NO_STORE);
+  if (page * API_PAGE >= Math.min(list.total, API_MOST)) return json({ error: "The playlist isn't that long" }, 404);
+  let got;
+  try {
+    got = await apiItems(env, id, page * API_PAGE);
+  } catch (err) {
+    if (err instanceof SearchStop) return offReply("refused");
+    throw err;
+  }
+  if (got.status === 429) return busyReply(got.wait);
+  if (got.status === 401 || got.status === 403 || got.status === 404) return offReply("down");
+  const items = got.data && Array.isArray(got.data.items) ? got.data.items : null;
+  if (!items) return slowReply();
+  if (!items.length && page === 0 && list.total > 0) return offReply("hidden");
+  const tracks = songsOfItems(items, page * API_PAGE);
+  await db.prepare("INSERT INTO list_pages (list, snapshot, page, tracks, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
+    .bind(id, snapshot, page, JSON.stringify(tracks), Date.now()).run();
+  return json({ page, tracks }, 200, { "Cache-Control": "public, max-age=86400" });
+}
+
+// GET /spotify/tracks?ids=A,B → { songs: { ID: { id, title, artist, … } }, missing }: up to 50 songs,
+// for a pasted list. Answers are kept a day in Cloudflare's cache, where there is one.
+async function apiTracks({ url, request, env, ctx }) {
+  const ids = [...new Set(String(url.searchParams.get("ids") || "").split(",").filter(Boolean))];
+  if (!ids.length || ids.length > 50 || !ids.every(i => ID_RE.test(i))) return json({ error: "Send up to 50 song IDs" }, 400);
+  const off = apiOff(env);
+  if (off) return offReply(off);
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  const key = new Request("https://cache.spotiky.com/spotify/tracks?ids=" + ids.join(","));
+  const hit = cache && (await cache.match(key).catch(() => null));
+  if (hit) return hit;
+  if (env.DB && !(await allow(env.DB, "tracks:" + (await ipKey(request, env)), TRACKS_PER_HOUR, HOUR))) {
+    return json({ error: "Too many songs looked up from here. Try again in a while." }, 429);
+  }
+  let got;
+  try {
+    got = await apiGet(env, `/tracks?ids=${ids.join(",")}`);
+  } catch (err) {
+    if (err instanceof SearchStop) return offReply("refused");
+    throw err;
+  }
+  if (got.status === 429) return busyReply(got.wait);
+  if (got.status === 401 || got.status === 403 || got.status === 404) return offReply("down");
+  const list = got.data && Array.isArray(got.data.tracks) ? got.data.tracks : null;
+  if (!list) return slowReply();
+  const songs = {};
+  for (const t of list) { const s = apiSong(t); if (s) songs[s.id] = s; }
+  const res = json({ songs, missing: ids.filter(i => !songs[i]) }, 200, { "Cache-Control": "public, max-age=86400" });
+  if (cache) {
+    const put = cache.put(key, res.clone()).catch(() => {});
+    if (ctx && ctx.waitUntil) ctx.waitUntil(put);
+  }
+  return res;
+}
+
+// Whether the Web API reads a public playlist right now: kept 30 minutes, 2 when Spotify only seemed busy
+async function apiHealthOf(env, db) {
+  const kept = await db.prepare("SELECT * FROM checks WHERE name = 'api'").first();
+  if (kept && kept.until > Date.now()) return kept;
+  let ok = false, why = null, again = HEALTH_KEEP;
+  try {
+    const got = await apiItems(env, HEALTH_LIST, 0, 5);
+    ok = !!(got.data && Array.isArray(got.data.items) && songsOfItems(got.data.items, 0).length);
+    if (!ok) {
+      why = got.status === 200 ? "a public playlist came without its songs" : `a public playlist answered ${got.status}`;
+      if (got.status === 429 || got.status >= 500) again = HEALTH_RETRY;
+    }
+  } catch (err) {
+    if (err instanceof SearchStop) why = `Spotify's sign-in for apps: ${err.state}`;
+    else { why = "Spotify didn't answer"; again = HEALTH_RETRY; }
+  }
+  const now = Date.now(), row = { name: "api", ok: ok ? 1 : 0, why, at: now, until: now + again };
+  await db.prepare(`INSERT INTO checks (name, ok, why, at, until) VALUES (?, ?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET
+    ok = excluded.ok, why = excluded.why, at = excluded.at, until = excluded.until`).bind(row.name, row.ok, row.why, row.at, row.until).run();
+  return row;
+}
+// GET /spotify/health → { ok, why, checked, list }
+async function apiHealth({ env }) {
+  const off = apiOff(env);
+  if (off) return json({ ok: false, off, why: API_OFF[off] }, 200, NO_STORE);
+  if (!env.DB) return notSetUp();
+  const h = await apiHealthOf(env, env.DB);
+  return json({ ok: !!h.ok, why: h.why || null, checked: h.at, list: HEALTH_LIST }, 200, NO_STORE);
+}
+
+// GET /spotify/hits?artists=A,B → { hits: { artistID: [songID, …] }, missing, failed }: each artist's ten
+// most played songs on Spotify, from the artist's embed page, kept a week. With no popularity in the
+// Web API any more, a mix ranks a song by where it is among its artist's hits. Ten artists not yet
+// known are read a request (missing has the rest; failed, those Spotify didn't show).
+const HITS_KEEP = 7 * DAY, HITS_AT_ONCE = 20, HITS_READ = 10;
+async function artistHits({ url, env }) {
+  const ids = [...new Set(String(url.searchParams.get("artists") || "").split(",").filter(Boolean))];
+  if (!ids.length || ids.length > HITS_AT_ONCE || !ids.every(i => ID_RE.test(i))) return json({ error: `Send up to ${HITS_AT_ONCE} artist IDs` }, 400);
+  if (!env.DB) return notSetUp();
+  const db = env.DB, now = Date.now(), hits = {}, failed = [];
+  const { results } = await db.prepare(`SELECT artist, tracks, at FROM artist_tops WHERE artist IN (${ids.map(() => "?").join(",")})`).bind(...ids).all();
+  for (const r of results || []) if (now - r.at < HITS_KEEP) hits[r.artist] = parseList(r.tracks) || [];
+  const read = await Promise.all(ids.filter(a => !hits[a]).slice(0, HITS_READ).map(async a => [a, await embedEntity("artist", a)]));
+  const writes = [];
+  for (const [a, e] of read) {
+    if (!e) { failed.push(a); continue; }
+    hits[a] = spotifyListReply("artist", a, e).tracks.map(t => t.id).slice(0, 10);
+    writes.push(db.prepare("INSERT INTO artist_tops (artist, tracks, at) VALUES (?, ?, ?) ON CONFLICT (artist) DO UPDATE SET tracks = excluded.tracks, at = excluded.at")
+      .bind(a, JSON.stringify(hits[a]), now));
+  }
+  if (writes.length) await db.batch(writes);
+  return json({ hits, missing: ids.filter(a => !hits[a] && !failed.includes(a)), failed }, 200, { "Cache-Control": failed.length ? "no-store" : "public, max-age=3600" });
+}
+
+// GET /spotify/resolve?url=https://spotify.link/… → { type, id }: where a short link from Spotify's
+// Share button goes. Its page is read until it names an open.spotify.com address.
+const SHORT_LINK_RE = /^https:\/\/(?:spotify\.link|spoti\.fi)\/[A-Za-z0-9_-]{4,40}$/;
+const SPOTIFY_TARGET_RE = /https:\/\/open\.spotify\.com\/(?:intl-[a-z-]{2,8}\/)?(playlist|album|artist|track)\/([A-Za-z0-9]{22})/;
+async function resolveLink({ url, request, env }) {
+  const link = String(url.searchParams.get("url") || "").trim().replace(/[?#].*$/, "");
+  if (!SHORT_LINK_RE.test(link)) return json({ error: "That isn't a short link from Spotify" }, 400);
+  if (env.DB && !(await allow(env.DB, "resolve:" + (await ipKey(request, env)), 60, HOUR))) {
+    return json({ error: "Too many links opened from here. Try again in a while." }, 429);
+  }
+  const found = await shortLinkTarget(link);
+  return found ? json(found, 200, { "Cache-Control": "public, max-age=86400" }) : json({ error: "Spotify didn't say where that link goes" }, 404);
+}
+async function shortLinkTarget(link) {
+  let reader = null;
+  try {
+    const res = await fetch(link, { headers: { "User-Agent": UA }, redirect: "follow" });
+    const m = String(res.url || "").match(SPOTIFY_TARGET_RE);
+    if (m) return { type: m[1], id: m[2] };
+    if (!res.ok || !res.body) return null;
+    reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let text = "", read = 0;
+    while (read < 300000) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      read += value.length;
+      text += decoder.decode(value, { stream: true }).replace(/\\\//g, "/");
+      const found = text.match(SPOTIFY_TARGET_RE);
+      if (found) return { type: found[1], id: found[2] };
+      text = text.slice(-200);
+    }
+    return null;
+  } catch (err) {
+    return null;
+  } finally {
+    if (reader) reader.cancel().catch(() => {});
+  }
+}
+
 // ---- Spotify search (client credentials) ---------------------------------------------------------
 class SearchStop extends Error {
   constructor(state) { super(state); this.state = state; }
@@ -3570,7 +3902,10 @@ async function songsBatch({ url, env }) {
   const { results } = await db.prepare(`SELECT * FROM songs WHERE id IN (${marks})`).bind(...ids).all();
   const songs = {};
   for (const r of results || []) {
-    if (now - r.checked < SONG_KEEP) songs[r.id] = { name: r.title, artist: r.artist || null, image: r.image || null, duration: r.duration || null };
+    if (now - r.checked < SONG_KEEP) {
+      songs[r.id] = { name: r.title, artist: r.artist || null, image: r.image || null, duration: r.duration || null,
+        explicit: r.explicit == null ? null : !!r.explicit, artistId: r.artist_id || null };
+    }
   }
   const hooks = {};
   if (url.searchParams.get("hooks") === "1") {
@@ -3591,16 +3926,18 @@ async function songsBatch({ url, env }) {
   return json({ songs, hooks, missing: ids.filter(id => !songs[id]) }, 200, { "Cache-Control": "public, max-age=300" });
 }
 
-const songWrite = (db, id, song) => db.prepare(`INSERT INTO songs (id, title, artist, image, duration, checked) VALUES (?, ?, ?, ?, ?, ?)
+const songWrite = (db, id, song) => db.prepare(`INSERT INTO songs (id, title, artist, image, duration, explicit, artist_id, checked) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT (id) DO UPDATE SET title = excluded.title, artist = COALESCE(excluded.artist, songs.artist),
-  image = COALESCE(excluded.image, songs.image), duration = COALESCE(excluded.duration, songs.duration), checked = excluded.checked`)
-  .bind(id, song.title, song.artist || null, song.image || null, song.duration || null, Date.now());
+  image = COALESCE(excluded.image, songs.image), duration = COALESCE(excluded.duration, songs.duration),
+  explicit = COALESCE(excluded.explicit, songs.explicit), artist_id = COALESCE(excluded.artist_id, songs.artist_id), checked = excluded.checked`)
+  .bind(id, song.title, song.artist || null, song.image || null, song.duration || null, typeof song.explicit === "boolean" ? Number(song.explicit) : null,
+    song.artistId || null, Date.now());
 async function keepSong(db, id, song) {
   const write = () => songWrite(db, id, song).run();
   try {
     await write();
   } catch (err) {
-    if (!/no such table/i.test(String(err && err.message))) throw err;
+    if (!/no such (table|column)|has no column named/i.test(String(err && err.message))) throw err;
     await upgradeDB(db);
     await write();
   }
@@ -3721,6 +4058,8 @@ async function spotifyFind(env, q, country, what = "track") {
         image,
         thumb: (covers[0] || {}).url || image,
         duration: Number.isFinite(t.duration_ms) ? Math.round(t.duration_ms / 1000) : null,
+        explicit: typeof t.explicit === "boolean" ? t.explicit : null,
+        artistId: t.artists && t.artists[0] && ID_RE.test(String(t.artists[0].id || "")) ? t.artists[0].id : null,
       };
     });
   }
@@ -3798,7 +4137,7 @@ function appleOrder(found, q) {
 const SEEN_PER_HOUR = 240;
 const KIND_RE = /^[a-z]{2,12}(?::[\p{L}\p{N}][\p{L}\p{N} &'+.\-]{0,39})?$/u;
 const REF_RE = /^[a-z0-9][a-z0-9.\-]{0,59}$/;
-const DID = new Set(["save", "copy", "share", "shuffle", "repeat", "length", "long", "wall", "best", "search", "pick", "room", "send", "chat"]);
+const DID = new Set(["save", "copy", "share", "shuffle", "repeat", "length", "long", "wall", "best", "search", "pick", "room", "send", "chat", "party"]);
 
 async function seen({ body, request, env }) {
   const no = (status = 200) => json({ ok: false }, status);
@@ -3938,7 +4277,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 async function roomOf(db, given) {
   const code = String(given || "").toLowerCase();
   const room = ROOM_CODE_RE.test(code) ? await db.prepare("SELECT * FROM rooms WHERE code = ?").bind(code).first() : null;
-  if (room) room.opts = { from: "any", list: null, per: 3, order: "asked", names: true, next: true, chat: "", votes: false, color: null, ...parseDetail(room.opts) };
+  if (room) room.opts = { from: "any", list: null, per: 3, order: "asked", names: true, next: true, chat: "", votes: false, color: null, clip: null, skips: 0, startAt: null, ...parseDetail(room.opts) };
   return room;
 }
 const noRoom = () => json({ error: "There's no room with that code", gone: true }, 404);
@@ -3961,6 +4300,93 @@ function roomPart(body) {
   return { start, end: Math.min(end, start + PART_MAX) };
 }
 
+// A party: a room opened from Party Mode with its mix as the host's list, in the mix's order.
+// POST /live/open { list: { type: "party", id, snapshot, name, source, total, seed }, songs: [ID, …], clip, skips, startAt }
+// A room with any list from the song list page (a chart, a playlist, songs pasted in) is the same,
+// with list type "songs": "Open a live room" there opens it in one tap.
+// The songs' names come from what Spotiky already has (the playlist's pages from the Web API, songs
+// looked up before, the playlist's embed page), else from the Web API; a song nobody can name is left
+// out, and the room says how many were (list.left).
+const PARTY_SOURCES = new Set(["api", "embed", "paste", "chart", "playlist", "album", "artist", "list"]);
+const ROOM_CLIPS = new Set([15, 22, 30]);    // seconds of each song, in a room that plays the same length of each
+const ROOM_SKIPS = new Set([0, 2, 3, 5, 10]); // skip votes that take a song off, 0 for none
+const SKIPS_PER_HOUR = 900;
+const roomStart = (v, now) => Number.isInteger(v) && v > now && v < now + DAY;
+
+function partyIn(body) {
+  const l = body.list;
+  if (!l || typeof l !== "object" || (l.type !== "party" && l.type !== "songs")) return null;
+  const ids = Array.isArray(body.songs) ? body.songs.map(String) : [];
+  if (!ids.length || ids.length > ROOM_SONGS || !ids.every(i => ID_RE.test(i)) || new Set(ids).size !== ids.length) {
+    return { error: `Send the mix: 1 to ${ROOM_SONGS} songs, each once` };
+  }
+  const name = roomText(String(l.name || "").slice(0, 100), 100, "playlist's name");
+  return {
+    type: l.type,
+    id: ID_RE.test(String(l.id || "")) ? String(l.id) : null,
+    snapshot: typeof l.snapshot === "string" && l.snapshot && l.snapshot.length <= 200 ? l.snapshot : null,
+    ids,
+    total: Number.isInteger(l.total) && l.total >= ids.length && l.total <= 1e6 ? l.total : ids.length,
+    source: PARTY_SOURCES.has(l.source) ? l.source : "paste",
+    name: name.error ? "" : name.value || "",
+    seed: /^[0-9a-z]{1,12}$/.test(String(l.seed || "")) ? String(l.seed) : null,
+  };
+}
+
+async function partySongs(db, env, party) {
+  const facts = new Map(), wanted = () => party.ids.filter(i => !facts.has(i));
+  const take = rows => { for (const r of rows || []) if (r && r.id && r.title && !facts.has(r.id)) facts.set(r.id, r); };
+  if (party.id && party.snapshot) {
+    take((await db.prepare(`SELECT j.value ->> '$.id' AS id, j.value ->> '$.title' AS title, j.value ->> '$.artist' AS artist,
+      j.value ->> '$.image' AS image, j.value ->> '$.duration' AS duration FROM list_pages p, json_each(p.tracks) j
+      WHERE p.list = ? AND p.snapshot = ? AND (j.value ->> '$.id') IN (SELECT value FROM json_each(?))`)
+      .bind(party.id, party.snapshot, JSON.stringify(party.ids)).all()).results);
+  }
+  if (wanted().length) {
+    take((await db.prepare("SELECT id, title, artist, image, duration FROM songs WHERE id IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(wanted())).all()).results);
+  }
+  if (wanted().length && party.id) {
+    const e = await embedEntity("playlist", party.id);
+    if (e) take(spotifyListReply("playlist", party.id, e).tracks);
+  }
+  for (let left = wanted(), i = 0; left.length && i < 10 && !apiOff(env); i++, left = wanted()) {   // the Web API, 50 at a time
+    let got;
+    try { got = await apiGet(env, `/tracks?ids=${left.slice(0, 50).join(",")}`); } catch (err) { break; }
+    take(((got.data && got.data.tracks) || []).map(apiSong));
+    if (got.status !== 200) break;
+    for (const id of left.slice(0, 50)) if (!facts.has(id)) facts.set(id, null);   // Spotify doesn't know it
+  }
+  const tracks = [];
+  for (const id of party.ids) {
+    const f = facts.get(id);
+    if (!f) continue;
+    tracks.push({ id, title: String(f.title).slice(0, 200), artist: f.artist ? String(f.artist).slice(0, 200) : null,
+      image: SPOTIFY_IMAGE_RE.test(String(f.image || "")) ? f.image : null, duration: Number(f.duration) || null });
+  }
+  return { tracks, left: party.ids.length - tracks.length };
+}
+
+// POST /live/send { code, me, skip: true }: someone at the party asks to skip the song that's on.
+// Enough of them (the room's "skips") and the host's page moves on, unless the host keeps it.
+async function skipVote(db, room, me, request, env) {
+  if (!room.opts.skips) return json({ error: "This room doesn't take skip votes" }, 409);
+  let on = null;
+  try { on = room.now ? JSON.parse(room.now) : null; } catch (err) { /* nothing on */ }
+  if (!on) return json({ error: "Nothing is playing" }, 409);
+  const who = (await keyed(env, `room:${room.code}:${me}`)).slice(0, 32);
+  if (await db.prepare("SELECT 1 AS x FROM room_blocks WHERE room = ? AND who = ?").bind(room.code, who).first()) {
+    return json({ error: "The host isn't taking votes from you in this room", blocked: true }, 403);
+  }
+  if (!(await allow(db, `skip:${room.code}:${await ipKey(request, env)}`, SKIPS_PER_HOUR, HOUR))) {
+    return json({ error: "Too many votes from here. Try again in a while." }, 429);
+  }
+  const added = await db.prepare("INSERT INTO room_skips (room, track, at, who) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING").bind(room.code, on.id, on.at, who).run();
+  if (added.meta && added.meta.changes) await changed(db, room, Date.now()).run();
+  const { n } = await db.prepare("SELECT COUNT(*) AS n FROM room_skips WHERE room = ? AND at = ?").bind(room.code, on.at).first();
+  return json({ ok: true, skips: n, need: room.opts.skips, kept: !!on.veto }, 200, NO_STORE);
+}
+
 async function liveOpen({ body, request, env }) {
   if (!env.DB) return notSetUp();
   const db = env.DB;
@@ -3968,8 +4394,10 @@ async function liveOpen({ body, request, env }) {
   const title = roomText(body.title, ROOM_TITLE, "title");
   if (title.error) return json({ error: title.error, field: "title" }, 400);
   const from = body.from === "list" ? "list" : "any";
-  const asked = from === "list" && body.list && typeof body.list === "object" ? body.list : null;
-  if (from === "list" && !(asked && LIST_TYPES.has(asked.type) && ID_RE.test(String(asked.id || "")))) {
+  const party = partyIn(body);
+  if (party && party.error) return json({ error: party.error, field: "list" }, 400);
+  const asked = !party && from === "list" && body.list && typeof body.list === "object" ? body.list : null;
+  if (!party && from === "list" && !(asked && LIST_TYPES.has(asked.type) && ID_RE.test(String(asked.id || "")))) {
     return json({ error: "Paste a Spotify link to an artist, an album or a playlist", field: "list" }, 400);
   }
   if (!(await allow(db, "room:" + (await ipKey(request, env)), ROOMS_PER_HOUR, HOUR))) {
@@ -3984,16 +4412,24 @@ async function liveOpen({ body, request, env }) {
     list = { type: found.type, id: found.id, name: found.name };
     tracks = found.tracks;
   }
+  if (party) {
+    const found = await partySongs(db, env, party);
+    if (!found.tracks.length) return json({ error: "Spotify doesn't know these songs", field: "list" }, 404);
+    list = { type: party.type, id: party.id, name: party.name, source: party.source, total: party.total, seed: party.seed, left: found.left };
+    tracks = found.tracks;
+  }
   const code = await freshRoom(db);
   if (!code) return serverError(new Error("no free room code"));
   const key = randomToken(), now = Date.now();
-  const opts = { from, list, per: roomPer(body.per) || 3, order: "asked", names: true, next: true, chat: "", votes: false };
+  const opts = { from, list, per: roomPer(body.per) || 3, order: "asked", names: true, next: true, chat: "", votes: false,
+    clip: ROOM_CLIPS.has(body.clip) ? body.clip : null, skips: ROOM_SKIPS.has(body.skips) ? body.skips : party && party.type === "party" ? 3 : 0,
+    startAt: roomStart(body.startAt, now) ? body.startAt : null };
   const writes = [db.prepare("INSERT INTO rooms (code, key, title, opts, made, seen) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(code, await sha256hex(key), title.value || "What should I play next?", JSON.stringify(opts), now, now)];
-  for (let i = 0; i < tracks.length; i += 12) {   // 8 values a song; D1 takes 100 in a statement
-    const part = tracks.slice(i, i + 12);
-    writes.push(db.prepare(`INSERT INTO room_songs (room, track, title, artist, duration, state, place, at) VALUES ${part.map(() => "(?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`)
-      .bind(...part.flatMap((t, k) => [code, t.id, t.title || "A song", t.artist || null, t.duration || null, "offer", i + k, now])));
+    .bind(code, await sha256hex(key), title.value || (party ? "What should we play?" : "What should I play next?"), JSON.stringify(opts), now, now)];
+  if (tracks.length) {   // the list in one statement, its order kept as "place"
+    writes.push(db.prepare(`INSERT INTO room_songs (room, track, title, artist, image, duration, state, place, at)
+      SELECT ?, value ->> '$.id', value ->> '$.title', value ->> '$.artist', value ->> '$.image', value ->> '$.duration', 'offer', key, ? FROM json_each(?)`)
+      .bind(code, now, JSON.stringify(tracks.map(t => ({ id: t.id, title: t.title || "A song", artist: t.artist || null, image: t.image || null, duration: t.duration || null })))));
   }
   await db.batch(writes);
   await sweepRooms(db, now).catch(err => console.log("Couldn't clear old rooms: " + err));
@@ -4009,7 +4445,7 @@ async function freshRoom(db) {
   return null;
 }
 
-const ROOM_TABLES = ["room_songs", "room_sends", "room_blocks"];
+const ROOM_TABLES = ["room_songs", "room_sends", "room_blocks", "room_skips"];
 const endRoom = (db, code) => db.batch([...ROOM_TABLES.map(t => db.prepare(`DELETE FROM ${t} WHERE room = ?`).bind(code)), db.prepare("DELETE FROM rooms WHERE code = ?").bind(code)]);
 async function sweepRooms(db, now) {
   const { results } = await db.prepare("SELECT code FROM rooms WHERE seen < ? ORDER BY seen LIMIT 5").bind(now - ROOM_DAYS * DAY).all();
@@ -4052,9 +4488,11 @@ async function roomReply(db, room) {
   const played = rows.filter(r => r.state === "played").sort((a, b) => b.played - a.played);
   let on = null;
   try { on = room.now ? JSON.parse(room.now) : null; } catch (err) { /* nothing on */ }
-  const { from, list, per, order, names, next, chat, votes, color } = room.opts;
+  const { from, list, per, order, names, next, chat, votes, color, clip, skips, startAt } = room.opts;
+  if (on && skips) on.skips = (await db.prepare("SELECT COUNT(*) AS n FROM room_skips WHERE room = ? AND at = ?").bind(room.code, on.at).first()).n;
   return {
-    code: room.code, title: room.title, open: !!room.open, from, list, per, order, names, next, chat, votes, color, rev: room.rev, time: Date.now(), now: on,
+    code: room.code, title: room.title, open: !!room.open, from, list, per, order, names, next, chat, votes, color, clip, skips, startAt,
+    rev: room.rev, time: Date.now(), now: on,
     songs: [...waiting.slice(0, ROOM_SHOWN).map(r => ({ ...song(r), asked: true, pinned: r.pin != null })), ...offers.map(r => ({ ...song(r), asked: false }))],
     more: Math.max(0, waiting.length - ROOM_SHOWN), waiting: waiting.length,
     played: played.slice(0, ROOM_PLAYED).map(r => ({ ...song(r), kept: !!r.kept, votes: r.yes || r.no ? [r.yes || 0, r.no || 0] : null })), playedAll: played.length,
@@ -4087,6 +4525,7 @@ async function liveSend({ body, request, env }) {
   }
   const me = chat ? "chat:" + chat : String(body.me || "");
   if (!chat && !/^[A-Za-z0-9_-]{16,64}$/.test(me)) return json({ error: "Reload the page and try again" }, 400);
+  if (body.skip === true && !chat) return skipVote(db, room, me, request, env);
   if (!room.open) return json({ error: "This room isn't taking songs right now", closed: true }, 409);
   const track = String(body.track || ""), part = roomPart(body);
   if (!ID_RE.test(track) || !part) return json({ error: "Pick a song and the part you want to hear" }, 400);
@@ -4234,6 +4673,9 @@ const HOST_DOES = {
     if (b.order === "asked" || b.order === "first") opts.order = b.order;
     for (const k of ["names", "next", "votes"]) if (typeof b[k] === "boolean") opts[k] = b[k];
     if (b.color === null || (Number.isInteger(b.color) && b.color >= 0 && b.color < ROOM_COLORS)) opts.color = b.color;
+    if (b.clip === null || ROOM_CLIPS.has(b.clip)) opts.clip = b.clip;
+    if (ROOM_SKIPS.has(b.skips)) opts.skips = b.skips;
+    if (b.startAt === null || roomStart(b.startAt, x.now)) opts.startAt = b.startAt;
     if (typeof b.chat === "string") {   // the host's Twitch channel: the room's screen reads the votes in it too
       const channel = b.chat.trim().toLowerCase();
       if (channel && !/^[a-z0-9_]{2,25}$/.test(channel)) return { error: "That isn't a Twitch channel's name", field: "chat" };
@@ -4256,6 +4698,14 @@ const HOST_DOES = {
     ]);
   },
   end: x => endRoom(x.db, x.code).then(() => ({ ended: true })),
+  // The host keeps the song that's on, whatever the skip votes say (on: false lets the votes count again)
+  async veto(x) {
+    let on = null;
+    try { on = x.room.now ? JSON.parse(x.room.now) : null; } catch (err) { /* nothing on */ }
+    if (!on) return { error: "Nothing is playing" };
+    on.veto = x.body.on !== false;
+    await x.db.prepare("UPDATE rooms SET now = ? WHERE code = ?").bind(JSON.stringify(on), x.code).run();
+  },
 };
 
 // The preview of a room's link
@@ -4460,8 +4910,11 @@ function wordFor(code, words) {
 function factsFrom(oe, html) {
   const title = (oe && typeof oe.title === "string" && oe.title.trim()) || (html && titleIn(html));
   const cover = (html && coverIn(html)) || coverFrom(oe);
-  return { title: title || null, artist: (html && artistsIn(html)) || null, image: (cover && cover.url) || null, duration: (html && durationIn(html)) || null };
+  return { title: title || null, artist: (html && artistsIn(html)) || null, image: (cover && cover.url) || null, duration: (html && durationIn(html)) || null,
+    explicit: html ? explicitIn(html) : null, artistId: html ? artistIdIn(html) : null };
 }
+const explicitIn = html => { const m = html.match(/"isExplicit":\s*(true|false)/); return m ? m[1] === "true" : null; };
+const artistIdIn = html => { const m = html.match(/spotify:artist:([A-Za-z0-9]{22})/) || html.match(/open\.spotify\.com\/artist\/([A-Za-z0-9]{22})/); return m ? m[1] : null; };
 // The same for a song by its ID: what's kept in the table songs, else read from Spotify and kept
 async function factsOf(db, id) {
   const known = await db.prepare("SELECT title, artist, image, duration FROM songs WHERE id = ?").bind(id).first();
@@ -4510,6 +4963,8 @@ async function preview(url, env, ctx) {
       artist: song.artist,
       image: song.image,
       duration: song.duration,
+      explicit: song.explicit,
+      artistId: song.artistId,
       source: previewUrl ? "embed" : null,
     });
   } catch (err) {
@@ -4577,6 +5032,205 @@ const fresh = request => {
 // holds index.json, which GitHub Pages serves as the folder's page, and /charts redirects to it.
 const appPage = request => fresh(new Request(new URL("/", request.url).toString(), request));
 
+// ---- Party Mode's link preview ------------------------------------------------------------------------
+// spotiky.com/party/<playlist ID>?n=150&c=22 shows "2,500 songs? Here's 58 minutes of the good parts."
+// with a picture of that line (/party/<ID>/card.png), set by the Worker itself in Archivo: the letters
+// the picture needs are drawn once, by dev/codedata/build_card_font.py, into CARD_FONT, and set here
+// into a PNG of 16 shades between two colors of the room posters. It's 600×315, the size apps show
+// large, because a bigger one takes more of the Worker's time than its plan gives a request. Only the
+// numbers come from the address; the playlist's name and size are Spotify's.
+const PARTY_CARD = { type: "website", title: "Party Mode: the good parts of a long playlist",
+  description: "Paste a Spotify playlist. Spotiky makes a short mix of its best parts: shuffled, no song twice, ready for a party. No account needed." };
+const PARTY_CLIPS = [15, 22, 30], PARTY_CLIPS_DEFAULT = 150, CLIP_GAP = 1.2;   // seconds between clips, as the room's player goes from one to the next
+const CARD_FONT = {"font":"Archivo (SIL Open Font License)","sizes":{"xl":{"px":88,"cap":62,"descent":19,"alpha":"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","glyphs":{" ":[11.0,0,0,0,0,0],",":[21.56,0,16,22,34,0],".":[21.56,0,16,22,16,748],"0":[43.2,0,62,43,63,1100],"1":[38.11,0,62,38,62,3809],"2":[42.06,0,62,42,62,6165],"3":[42.94,0,62,43,63,8769],"4":[42.59,0,62,43,62,11478],"5":[42.69,0,61,43,62,14144],"6":[43.3,0,62,43,63,16810],"7":[39.86,0,61,40,62,19519],"8":[42.33,0,62,42,63,21999],"9":[43.3,0,62,43,63,24645],"?":[40.75,0,62,41,62,27354],"g":[41.19,0,56,42,75,29896],"n":[42.69,0,48,43,48,33046],"o":[42.42,0,48,42,49,35110],"s":[39.08,0,48,39,49,37168]}},"l":{"px":42,"cap":29,"descent":9,"alpha":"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","glyphs":{" ":[6.17,0,0,0,0,0],"'":[9.48,0,29,9,29,0],",":[10.8,0,7,11,15,261],".":[10.8,0,7,11,7,426],"0":[21.42,0,30,21,31,503],"1":[19.86,0,29,20,29,1154],"2":[21.2,0,30,21,30,1734],"3":[21.38,0,30,21,31,2364],"4":[21.12,0,30,21,30,3015],"5":[21.42,0,29,21,30,3645],"6":[21.42,0,30,21,31,4275],"7":[20.28,0,29,20,29,4926],"8":[21.17,0,30,21,31,5506],"9":[21.42,0,30,21,31,6157],"H":[26.17,0,29,26,29,6808],"a":[21.25,0,23,21,24,7562],"d":[21.47,0,31,21,32,8066],"e":[21.0,0,23,21,24,8738],"f":[12.64,0,31,13,31,9242],"g":[20.83,0,26,22,35,9645],"h":[21.3,0,31,21,31,10415],"i":[10.25,0,31,10,31,11066],"m":[31.8,0,23,32,23,11376],"n":[21.3,0,23,21,23,12112],"o":[21.42,0,23,21,24,12595],"p":[21.47,0,23,21,31,13099],"r":[13.86,0,23,14,23,13750],"s":[19.41,0,23,19,24,14072],"t":[13.23,0,29,13,30,14528],"u":[21.3,0,22,21,23,14918],"½":[33.14,0,30,33,31,15401],"’":[9.75,0,29,10,29,16424]}},"m":{"px":20,"cap":14,"descent":4,"alpha":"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","glyphs":{" ":[3.84,0,0,0,0,0],"!":[5.73,0,14,6,14,0],"\"":[8.64,0,14,9,14,84],"#":[11.41,0,14,12,14,210],"$":[10.42,0,15,10,16,378],"%":[18.69,0,14,19,14,538],"&":[14.08,0,14,14,14,804],"'":[4.78,0,14,5,14,1000],"(":[7.09,0,15,7,19,1070],")":[7.09,0,15,7,19,1203],"*":[8.06,0,14,8,14,1336],"+":[12.41,0,11,12,11,1448],",":[5.78,0,2,6,6,1580],"-":[6.45,0,6,6,6,1616],".":[5.78,0,2,6,2,1652],"/":[5.88,0,15,6,16,1664],"0":[11.14,0,14,11,14,1760],"1":[11.05,0,14,11,14,1914],"2":[11.16,0,14,11,14,2068],"3":[11.16,0,14,11,14,2222],"4":[11.14,0,14,11,14,2376],"5":[11.16,0,14,11,14,2530],"6":[11.16,0,14,11,14,2684],"7":[11.06,0,14,11,14,2838],"8":[11.14,0,14,11,14,2992],"9":[11.14,0,14,11,14,3146],":":[6.48,0,11,6,11,3300],";":[6.48,0,11,6,15,3366],"<":[12.41,0,11,12,11,3456],"=":[12.41,0,8,12,8,3588],">":[12.41,0,11,12,11,3684],"?":[11.8,0,14,12,14,3816],"@":[19.27,0,14,19,18,3984],"A":[13.66,0,14,14,14,4326],"B":[13.62,0,14,14,14,4522],"C":[13.94,0,14,14,14,4718],"D":[14.08,0,14,14,14,4914],"E":[12.95,0,14,13,14,5110],"F":[11.72,0,14,12,14,5292],"G":[15.3,0,14,15,14,5460],"H":[14.14,0,14,14,14,5670],"I":[5.5,0,14,6,14,5866],"J":[11.3,0,14,11,14,5950],"K":[13.48,0,14,13,14,6104],"L":[11.02,0,14,11,14,6286],"M":[16.45,0,14,16,14,6440],"N":[14.14,0,14,14,14,6664],"O":[15.09,0,14,15,14,6860],"P":[12.95,0,14,13,14,7070],"Q":[15.09,0,14,15,17,7252],"R":[13.84,0,14,14,14,7507],"S":[12.86,0,14,13,14,7703],"T":[12.0,0,14,12,14,7885],"U":[13.98,0,14,14,14,8053],"V":[12.95,0,14,13,14,8249],"W":[18.48,0,14,19,14,8431],"X":[13.27,0,14,14,14,8697],"Y":[13.12,-1,14,14,14,8893],"Z":[12.3,0,14,12,14,9089],"[":[6.72,0,15,7,19,9257],"\\":[5.88,0,15,6,16,9390],"]":[6.72,0,15,7,19,9486],"^":[12.41,0,14,12,14,9619],"_":[9.78,0,0,10,3,9787],"`":[4.06,0,15,5,15,9817],"a":[10.8,0,11,11,11,9892],"b":[11.44,0,15,11,15,10013],"c":[10.59,0,11,11,11,10178],"d":[11.44,0,15,11,15,10299],"e":[10.88,0,11,11,11,10464],"f":[6.0,0,15,7,15,10585],"g":[11.36,0,13,12,17,10690],"h":[11.28,0,15,11,15,10894],"i":[4.92,0,15,5,15,11059],"j":[4.88,0,15,5,19,11134],"k":[10.55,0,15,11,15,11229],"l":[4.92,0,15,5,15,11394],"m":[16.69,0,11,17,11,11469],"n":[11.28,0,11,11,11,11656],"o":[11.55,0,11,12,11,11777],"p":[11.44,0,11,11,15,11909],"q":[11.44,0,11,11,15,12074],"r":[7.0,0,11,7,11,12239],"s":[10.42,0,11,10,11,12316],"t":[6.09,0,14,6,14,12426],"u":[11.27,0,11,11,11,12510],"v":[10.19,0,11,11,11,12631],"w":[14.7,0,11,15,11,12752],"x":[10.56,0,11,11,11,12917],"y":[10.19,0,11,11,15,13038],"z":[9.84,0,11,10,11,13203],"{":[7.77,0,15,8,19,13313],"|":[4.78,0,15,5,19,13465],"}":[7.77,0,15,8,19,13560],"~":[12.41,0,8,12,8,13712],"¡":[5.73,0,11,6,15,13808],"¢":[11.16,0,15,11,16,13898],"£":[11.27,0,14,11,14,14074],"¤":[11.66,0,13,12,13,14228],"¥":[11.23,0,14,12,14,14384],"¦":[4.78,0,15,5,19,14552],"§":[11.2,0,14,11,18,14647],"¨":[6.02,0,15,6,15,14845],"©":[14.84,0,14,15,14,14935],"ª":[7.7,0,15,8,15,15145],"«":[11.09,0,11,11,11,15265],"¬":[12.41,0,9,12,9,15386],"­":[0.0,0,0,0,0,15494],"®":[14.84,0,14,15,14,15494],"¯":[5.86,0,15,6,15,15704],"°":[8.0,0,14,8,14,15794],"±":[12.41,0,13,12,13,15906],"²":[6.91,0,16,7,16,16062],"³":[6.91,0,16,7,16,16174],"´":[4.06,0,15,5,15,16286],"µ":[11.34,0,11,11,15,16361],"¶":[11.48,0,14,11,18,16526],"·":[6.41,0,9,6,9,16724],"¸":[4.48,0,0,5,4,16778],"¹":[6.91,0,16,7,16,16798],"º":[7.56,0,15,8,15,16910],"»":[11.09,0,11,11,11,17030],"¼":[16.64,0,15,17,15,17151],"½":[16.64,0,15,17,16,17406],"¾":[16.64,0,14,17,14,17678],"¿":[11.8,0,11,12,15,17916],"À":[13.66,0,18,14,18,18096],"Á":[13.66,0,18,14,18,18348],"Â":[13.66,0,18,14,18,18600],"Ã":[13.66,0,18,14,18,18852],"Ä":[13.66,0,18,14,18,19104],"Å":[13.66,0,19,14,19,19356],"Æ":[19.3,-1,14,20,14,19622],"Ç":[13.94,0,14,14,17,19902],"È":[12.95,0,18,13,18,20140],"É":[12.95,0,18,13,18,20374],"Ê":[12.95,0,18,13,18,20608],"Ë":[12.95,0,18,13,18,20842],"Ì":[5.5,-1,18,7,18,21076],"Í":[5.5,0,18,6,18,21202],"Î":[5.5,-1,18,7,18,21310],"Ï":[5.5,0,18,6,18,21436],"Ð":[14.08,0,14,14,14,21544],"Ñ":[14.14,0,18,14,18,21740],"Ò":[15.09,0,18,15,18,21992],"Ó":[15.09,0,18,15,18,22262],"Ô":[15.09,0,18,15,18,22532],"Õ":[15.09,0,18,15,18,22802],"Ö":[15.09,0,18,15,18,23072],"×":[12.41,0,10,12,10,23342],"Ø":[15.09,0,15,15,16,23462],"Ù":[13.98,0,18,14,18,23702],"Ú":[13.98,0,18,14,18,23954],"Û":[13.98,0,18,14,18,24206],"Ü":[13.98,0,18,14,18,24458],"Ý":[13.12,-1,18,14,18,24710],"Þ":[13.31,0,14,13,14,24962],"ß":[12.09,0,15,12,15,25144],"à":[10.8,0,15,11,15,25324],"á":[10.8,0,15,11,15,25489],"â":[10.8,0,15,11,15,25654],"ã":[10.8,0,15,11,15,25819],"ä":[10.8,0,15,11,15,25984],"å":[10.8,0,16,11,16,26149],"æ":[17.31,0,11,17,11,26325],"ç":[10.59,0,11,11,14,26512],"è":[10.88,0,15,11,15,26666],"é":[10.88,0,15,11,15,26831],"ê":[10.88,0,15,11,15,26996],"ë":[10.88,0,15,11,15,27161],"ì":[4.92,-1,15,6,15,27326],"í":[4.92,0,15,6,15,27416],"î":[4.92,-1,15,7,15,27506],"ï":[4.92,0,15,6,15,27611],"ð":[11.84,0,15,12,15,27701],"ñ":[11.28,0,15,11,15,27881],"ò":[11.55,0,15,12,15,28046],"ó":[11.55,0,15,12,15,28226],"ô":[11.55,0,15,12,15,28406],"õ":[11.55,0,15,12,15,28586],"ö":[11.55,0,15,12,15,28766],"÷":[12.41,0,11,12,11,28946],"ø":[11.55,0,12,12,13,29078],"ù":[11.27,0,15,11,15,29234],"ú":[11.27,0,15,11,15,29399],"û":[11.27,0,15,11,15,29564],"ü":[11.27,0,15,11,15,29729],"ý":[10.19,0,15,11,19,29894],"þ":[11.44,0,15,11,19,30103],"ÿ":[10.19,-1,15,11,19,30312],"Ă":[13.66,0,18,14,18,30521],"ı":[4.92,0,11,5,11,30773],"Œ":[23.08,0,14,23,14,30828],"œ":[18.34,0,11,18,11,31150],"–":[9.59,0,7,10,7,31348],"—":[19.2,0,7,19,7,31418],"‘":[5.42,0,15,5,15,31551],"’":[5.42,0,14,5,14,31626],"“":[9.3,0,15,9,15,31696],"”":[9.3,0,14,9,14,31831],"•":[8.5,0,9,9,9,31957],"…":[18.55,0,2,19,2,32038],"€":[11.27,0,14,11,14,32076]}}}};
+const POSTER_PAIRS = [["#1b3fa8", "#ffd9e8"], ["#f2b632", "#23160a"], ["#0e5c46", "#f7e3b1"], ["#b52a1a", "#ffe9cf"], ["#5a2a83", "#ffc94d"], ["#f4a3bd", "#4b0f2b"],
+  ["#0b5f73", "#c9f5e4"], ["#2a2a72", "#ff9b71"], ["#9fd3c7", "#15323a"], ["#ff8a3c", "#2b1055"], ["#6e1626", "#f6c9b0"], ["#d6e264", "#1c3324"]];   // live.js's POSTERS
+const posterOf = text => [...String(text)].reduce((n, c) => (Math.imul(n, 31) + c.codePointAt(0)) >>> 0, 7) % POSTER_PAIRS.length;   // live.js's colorOf
+
+const songCount = n => (n === 1 ? "1 song" : `${n.toLocaleString("en-US")} songs`);
+// 58 minutes, 1 hour, 2½ hours
+function partyLength(minutes) {
+  if (minutes < 100) return minutes === 1 ? "1 minute" : `${minutes} minutes`;
+  const halves = Math.round(minutes / 30), whole = Math.floor(halves / 2), half = halves % 2 ? "½" : "";
+  return `${whole}${half} ${whole === 1 && !half ? "hour" : "hours"}`;
+}
+function partyShape(n, c, total) {
+  const clip = PARTY_CLIPS.includes(Number(c)) ? Number(c) : 22, asked = Number(n);
+  const clips = Math.max(1, Math.min(Number.isInteger(asked) && asked > 0 ? asked : PARTY_CLIPS_DEFAULT, total || PARTY_CLIPS_DEFAULT, ROOM_SONGS));
+  return { clips, clip, minutes: Math.max(1, Math.round(clips * (clip + CLIP_GAP) / 60)) };
+}
+const partyLine = (total, minutes) => `${songCount(total)}? Here’s ${partyLength(minutes)} of the good parts.`;
+
+// The playlist's name, and as many of its songs as Party Mode can read without a paste: all of them
+// (3,000 at most) when the Web API reads it, else the embed page's first 100. So the card never says
+// more than the mix is made from.
+async function partyFacts(id, env, request) {
+  const kept = env.DB ? await env.DB.prepare("SELECT name, total FROM lists WHERE id = ?").bind(id).first().catch(() => null) : null;
+  if (kept && kept.total) return { name: kept.name || "", total: Math.min(kept.total, API_MOST) };
+  if (!apiOff(env) && env.DB && request) {
+    const res = await apiPlaylist({ url: new URL(`${SITE}/spotify/playlist?id=${id}`), request, env }).catch(() => null);
+    const d = res && res.ok ? await res.json() : null;
+    if (d && d.total) return { name: d.name || "", total: Math.min(d.total, API_MOST) };
+  }
+  const e = await embedEntity("playlist", id);
+  if (!e) return null;
+  const list = spotifyListReply("playlist", id, e);
+  return list.tracks.length ? { name: list.name, total: list.tracks.length } : null;
+}
+async function partyCard(route, env, request) {
+  const facts = await partyFacts(route.id, env, request);
+  if (!facts) return null;
+  const { clips, clip, minutes } = partyShape(route.n, route.c, facts.total), line = partyLine(facts.total, minutes);
+  return {
+    type: "music.playlist",
+    title: line,
+    description: `${facts.name ? facts.name + ": " : ""}${clips} ${clips === 1 ? "clip" : "clips"} of ${clip} seconds, shuffled, no song twice. Play it at your party, or make your own mix.`,
+    image: { url: `${SITE}/party/${route.id}/card.png?n=${clips}&c=${clip}`, width: CARD_W, height: CARD_H, alt: line },
+    color: POSTER_PAIRS[posterOf(route.id)][0],
+  };
+}
+
+// GET spotiky.com/party/<ID>/card.png?n=150&c=22
+async function partyImage(id, url, env, ctx, request) {
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  const key = new Request(`${SITE}/party/${id}/card.png?n=${Number(url.searchParams.get("n")) || 0}&c=${Number(url.searchParams.get("c")) || 0}`);
+  const hit = cache && (await cache.match(key).catch(() => null));
+  if (hit) return hit;
+  const facts = await partyFacts(id, env, request);
+  if (!facts) return new Response("There's no such playlist", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+  const { clips, clip, minutes } = partyShape(url.searchParams.get("n"), url.searchParams.get("c"), facts.total);
+  const png = await partyPicture({ total: facts.total, minutes, clips, clip, name: facts.name, color: posterOf(id) });
+  const res = new Response(png, { headers: { "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" } });
+  if (cache) {
+    const put = cache.put(key, res.clone()).catch(() => {});
+    if (ctx && ctx.waitUntil) ctx.waitUntil(put);
+  }
+  return res;
+}
+
+// The picture: the question big, the answer under it, the playlist's name and the clips at the foot
+const CARD_W = 600, CARD_H = 315, CARD_EDGE = 32;
+let cardSizes = null;   // CARD_FONT's letters, each as its own 16 shades a pixel, unpacked once
+async function cardLetters() {
+  if (cardSizes) return cardSizes;
+  const out = {};
+  for (const [name, size] of Object.entries(CARD_FONT.sizes)) {
+    const packed = await zlibThrough(Uint8Array.from(atob(size.alpha), c => c.charCodeAt(0)), new DecompressionStream("deflate"));
+    const glyphs = {};
+    for (const [c, g] of Object.entries(size.glyphs)) {
+      const [, , , w, h, from] = g, ink = new Uint8Array(w * h);
+      for (let i = 0; i < ink.length; i++) ink[i] = (packed[(from + i) >> 1] >> ((from + i) & 1 ? 0 : 4)) & 15;
+      glyphs[c] = [...g.slice(0, 5), ink];
+    }
+    out[name] = { ...size, glyphs };
+  }
+  return (cardSizes = out);
+}
+const widthIn = (size, text) => [...text].reduce((w, c) => w + (size.glyphs[c] ? size.glyphs[c][0] : 0), 0);
+const canSet = (size, text) => [...text].every(c => size.glyphs[c]);
+function setLine(pixels, size, text, x, baseline) {
+  for (const c of text) {
+    const g = size.glyphs[c];
+    if (!g) continue;
+    const [advance, left, above, w, h, ink] = g;
+    const x0 = Math.round(x + left), y0 = baseline - above, from = Math.max(0, -x0), to = Math.min(w, CARD_W - x0);
+    for (let row = 0; row < h; row++) {
+      const y = y0 + row;
+      if (y < 0 || y >= CARD_H) continue;
+      const line = y * CARD_W + x0, at = row * w;
+      for (let col = from; col < to; col++) {
+        const v = ink[at + col];
+        if (v > pixels[line + col]) pixels[line + col] = v;
+      }
+    }
+    x += advance;
+  }
+}
+// Words into lines no wider than width
+function wrapped(size, text, width) {
+  const lines = [];
+  for (const word of text.split(" ")) {
+    const last = lines.length ? lines[lines.length - 1] : null;
+    if (last !== null && widthIn(size, last + " " + word) <= width) lines[lines.length - 1] = last + " " + word;
+    else lines.push(word);
+  }
+  return lines;
+}
+// …as even as the same number of lines allows, so a word isn't left alone on the last line
+function balanced(size, text, width) {
+  const lines = wrapped(size, text, width);
+  if (lines.length < 2) return lines;
+  let lo = widthIn(size, text) / lines.length, hi = width;
+  for (let i = 0; i < 12; i++) {
+    const mid = (lo + hi) / 2;
+    if (wrapped(size, text, mid).length > lines.length) lo = mid; else hi = mid;
+  }
+  return wrapped(size, text, hi);
+}
+function cutTo(size, text, width) {   // with an ellipsis when it's too wide
+  if (widthIn(size, text) <= width) return text;
+  let t = text;
+  while (t && widthIn(size, t + "…") > width) t = t.slice(0, -1);
+  return t.trimEnd() + "…";
+}
+
+async function partyPicture({ total, minutes, clips, clip, name, color }) {
+  const { xl, l, m } = await cardLetters(), room = CARD_W - 2 * CARD_EDGE;
+  const pixels = new Uint8Array(CARD_W * CARD_H);
+  const ask = `${songCount(total)}?`, big = widthIn(xl, ask) <= room ? xl : l;
+  const y = CARD_EDGE + big.cap, under = y + big.descent + 6 + l.cap;
+  setLine(pixels, big, ask, CARD_EDGE, y);
+  balanced(l, `Here’s ${partyLength(minutes)} of the good parts.`, room).slice(0, 3).forEach((line, i) => setLine(pixels, l, line, CARD_EDGE, under + i * Math.round(l.px * 1.04)));
+  const foot = `${clips.toLocaleString("en-US")} ${clips === 1 ? "clip" : "clips"} of ${clip} seconds · spotiky.com/party`;
+  const footAt = CARD_H - CARD_EDGE;
+  setLine(pixels, m, cutTo(m, foot, room), CARD_EDGE, footAt);
+  if (name && canSet(m, name)) setLine(pixels, m, cutTo(m, name, room), CARD_EDGE, footAt - Math.round(m.px * 1.3));
+  const [ground, ink] = POSTER_PAIRS[color].map(hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)));
+  const palette = Array.from({ length: 16 }, (_, k) => ground.map((g, i) => Math.round(g + (ink[i] - g) * k / 15)));
+  return png16(CARD_W, CARD_H, pixels, palette);
+}
+
+// A PNG of 16 colors, four bits a pixel
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function pngChunk(type, data) {
+  const out = new Uint8Array(12 + data.length), view = new DataView(out.buffer);
+  view.setUint32(0, data.length);
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  out.set(data, 8);
+  let crc = 0xffffffff;
+  for (let i = 4; i < 8 + data.length; i++) crc = CRC_TABLE[(crc ^ out[i]) & 255] ^ (crc >>> 8);
+  view.setUint32(8 + data.length, (crc ^ 0xffffffff) >>> 0);
+  return out;
+}
+const zlibThrough = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+async function png16(width, height, pixels, palette) {
+  const rowBytes = Math.ceil(width / 2), raw = new Uint8Array((rowBytes + 1) * height);   // each row: filter type 0, then the pixels
+  for (let y = 0; y < height; y++) {
+    let o = y * (rowBytes + 1) + 1;
+    const p = y * width;
+    for (let x = 0; x < width; x += 2) raw[o++] = (pixels[p + x] << 4) | (x + 1 < width ? pixels[p + x + 1] : 0);
+  }
+  const head = new Uint8Array(13), view = new DataView(head.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  head[8] = 4;   // bits a pixel
+  head[9] = 3;   // colors from the palette
+  const parts = [Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), pngChunk("IHDR", head), pngChunk("PLTE", Uint8Array.from(palette.flat())),
+    pngChunk("IDAT", await zlibThrough(raw, new CompressionStream("deflate"))), pngChunk("IEND", new Uint8Array(0))];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
 async function site(request, env, ctx, url) {
   if (ctx && ctx.passThroughOnException) ctx.passThroughOnException();   // an error here still shows the page
   if (url.hostname !== "spotiky.com") return Response.redirect(SITE + url.pathname + url.search, 301);
@@ -4584,11 +5238,13 @@ async function site(request, env, ctx, url) {
   if (url.pathname === "/spotify/callback") {   // back from linking a Spotify account
     return spotifyCallback(request, env, url).catch(() => Response.redirect(`${SITE}/account?spotify=failed#profile`, 302));
   }
+  const art = (request.method === "GET" || request.method === "HEAD") && url.pathname.match(/^\/party\/([A-Za-z0-9]{22})\/card\.png$/);
+  if (art) return partyImage(art[1], url, env, ctx, request);
   const route = (request.method === "GET" || request.method === "HEAD") && pageRoute(url);
   if (!route) return fresh(request);
   try {
     const bot = PREVIEW_BOTS.test(request.headers.get("User-Agent") || "");
-    const card = previewFor(route, env).catch(() => undefined);
+    const card = previewFor(route, env, request).catch(() => undefined);
     if (ctx && ctx.waitUntil) ctx.waitUntil(card);   // it finishes, and fills the caches, after a timed-out page has gone out
     const [page, found] = await Promise.all([
       appPage(request.method === "HEAD" ? new Request(request, { method: "GET" }) : request),
@@ -4626,6 +5282,9 @@ function pageRoute(url) {
   const chart = path.match(/^\/charts\/([a-z0-9-]{1,80})\/?$/);
   if (chart) return { kind: "chart", slug: chart[1] };
   if (/^\/live\/?$/i.test(path)) return { kind: "page", card: LIVE_CARD };
+  if (/^\/party\/?$/i.test(path)) return { kind: "page", card: PARTY_CARD };
+  const party = path.match(/^\/party\/([A-Za-z0-9]{22})\/?$/);
+  if (party) return { kind: "party", id: party[1], n: url.searchParams.get("n"), c: url.searchParams.get("c") };
   const live = path.match(/^\/live\/([0-9a-z]{4,6})(?:\/screen)?\/?$/i);
   if (live) return { kind: "live", code: live[1].toLowerCase() };
   const album = path.match(/^\/(album|artist)\/([a-zA-Z0-9]{22})\/?$/);   // open.spotify.com/album/ID with f→k
@@ -4674,11 +5333,12 @@ function listPieces(list) {
 }
 
 // The card for a page: an object, null when there's no such code or playlist, or GONE
-async function previewFor(route, env) {
+async function previewFor(route, env, request) {
   const db = env.DB;
   if (route.kind === "page") return route.card;
   if (route.kind === "track") return trackCard(route, null, db);
   if (route.kind === "spotify") return spotifyListCard(route);
+  if (route.kind === "party") return partyCard(route, env, request);
   if (route.kind === "chart") return chartCard(route.slug);
   if (route.kind === "genre" || route.kind === "tag") return genreCard(route, db);
   if (!db) throw new Error("No database");
@@ -4824,6 +5484,7 @@ function fallbackCard(route) {
   if (route.kind === "spotify") return { type: "music.playlist", title: `The best parts of a Spotify ${route.type}`, description: "Each song plays from its best part.", color: GREEN };
   if (route.kind === "chart") return { type: "music.playlist", title: "A Spotiky chart", description: "The songs everyone's playing, each at its best part.", color: GREEN };
   if (route.kind === "live") return { type: "website", title: "Send a song", description: "Pick a song and the part you want to hear.", color: GREEN, hide: true };
+  if (route.kind === "party") return { type: "music.playlist", title: "A long playlist? Here are the good parts.", description: "A short mix of a Spotify playlist's best parts: shuffled, no song twice.", color: GREEN };
   if (route.kind === "profile") return { type: "profile", title: `@${route.handle} on Spotiky`, description: "Playlists and clips on Spotiky.", color: GREEN };
   if (route.kind === "track" || route.kind === "code") {
     return { type: "music.song", title: "Play this song on Spotiky", description: [clipText(route.start, route.end), route.code].filter(Boolean).join(" · "), color: GREEN };
