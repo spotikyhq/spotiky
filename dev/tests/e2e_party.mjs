@@ -570,7 +570,7 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
   check(await text(page, '#subtitle') === 'Reproduce canciones de Spotify desde cualquier momento: una canción o una lista entera' && await page.evaluate(() => document.documentElement.lang) === 'es',
     `a Spanish browser gets the page in Spanish: "${await text(page, '#subtitle')}"`);
   const hints = await page.$$eval('.pitch li', ls => ls.map(l => `${l.querySelector('b').textContent} ${l.querySelector('.pitch-words > span').textContent}`.replace(/\s+/g, ' ').trim()));
-  check(hints[0] === 'Cualquier canción, desde cualquier segundo. Escribe su nombre o pega su enlace.'
+  check(hints[0] === 'Cualquier canción o pódcast, desde cualquier segundo. Escribe su nombre o pega su enlace.'
     && hints[1] === 'Playlists enteras, cada canción desde su mejor parte. Pega una playlist o un álbum de Spotify, o usa tu historial de escucha.'
     && hints[2] === 'Las listas de éxitos, con un toque. Cada país, cada género.' && hints[3] === 'Tu público elige las canciones. Salas en vivo para conciertos, streams y fiestas.'
     && /^Inicia sesión en Spotify/.test(await text(page, '#editorHint .fine')), `what it says at the top: ${hints.join(' | ')}`);

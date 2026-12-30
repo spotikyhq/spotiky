@@ -20,7 +20,7 @@
   const query = new URLSearchParams(location.search);
   if (/^[0-9a-z]{4,6}$/.test(CODE)) roomQuery = '&room=' + CODE;   // see ROOM_FINDS_PER_HOUR in the Worker
   const POLL_MS = 4000;                       // how often the host's page and the screen ask for news
-  const PARTY_CORE_JS = '/party-core.js?v=1', PARTY_JS = '/party.js?v=1';
+  const PARTY_CORE_JS = '/party-core.js?v=1', PARTY_JS = '/party.js?v=2';
   const PART_MAX = 90, PART_LEN = 22;         // seconds: the longest part, and one when nothing says how long
   const ID22 = /^[A-Za-z0-9]{22}$/;
   const wait = ms => new Promise(done => setTimeout(done, ms));
@@ -133,6 +133,7 @@
     ["That isn’t a link to an artist, an album or a playlist.", "Ese enlace no es de un artista, un álbum ni una playlist.", "Esse link não é de um artista, álbum ou playlist.", "Ce lien ne mène ni à un artiste, ni à un album, ni à une playlist.", "Das ist kein Link zu einem Künstler, einem Album oder einer Playlist.", "Questo link non porta a un artista, un album o una playlist.", "Bu, bir sanatçı, albüm ya da çalma listesi bağlantısı değil.", "Itu bukan tautan ke artis, album, atau playlist.", "यह किसी कलाकार, एल्बम या प्लेलिस्ट का लिंक नहीं है।", "アーティスト、アルバム、プレイリストのリンクではありません。", "아티스트, 앨범 또는 플레이리스트 링크가 아닙니다."],
     ["No artist found by that name. Paste a Spotify link instead.", "No se encontró ningún artista con ese nombre. Pega un enlace de Spotify.", "Nenhum artista encontrado com esse nome. Cole um link do Spotify.", "Aucun artiste trouvé avec ce nom. Collez plutôt un lien Spotify.", "Kein Künstler mit diesem Namen gefunden. Füge stattdessen einen Spotify-Link ein.", "Nessun artista trovato con quel nome. Incolla invece un link Spotify.", "Bu adla sanatçı bulunamadı. Bunun yerine bir Spotify bağlantısı yapıştır.", "Tidak ada artis dengan nama itu. Tempel saja tautan Spotify.", "इस नाम का कोई कलाकार नहीं मिला। इसके बजाय Spotify लिंक पेस्ट करें।", "その名前のアーティストは見つかりません。Spotifyのリンクを貼り付けてください。", "그 이름의 아티스트를 찾지 못했습니다. Spotify 링크를 붙여넣으세요."],
     ["Search isn’t answering right now. Paste a Spotify link instead.", "La búsqueda no responde ahora mismo. Pega un enlace de Spotify.", "A busca não está respondendo agora. Cole um link do Spotify.", "La recherche ne répond pas pour le moment. Collez plutôt un lien Spotify.", "Die Suche antwortet gerade nicht. Füge stattdessen einen Spotify-Link ein.", "La ricerca non risponde in questo momento. Incolla invece un link Spotify.", "Arama şu anda yanıt vermiyor. Bunun yerine bir Spotify bağlantısı yapıştır.", "Pencarian sedang tidak merespons. Tempel saja tautan Spotify.", "खोज अभी जवाब नहीं दे रही। इसके बजाय Spotify लिंक पेस्ट करें।", "現在、検索が応答していません。Spotifyのリンクを貼り付けてください。", "지금 검색이 응답하지 않습니다. Spotify 링크를 붙여넣으세요."],
+    ["Rooms play songs, not podcasts. Pick a song.", "En las salas suenan canciones, no pódcasts. Elige una canción.", "As salas tocam músicas, não podcasts. Escolha uma música.", "Les salles jouent des titres, pas des podcasts. Choisissez un titre.", "Räume spielen Songs, keine Podcasts. Such dir einen Song aus.", "Le stanze suonano brani, non podcast. Scegli un brano.", "Odalarda podcast değil şarkı çalar. Bir şarkı seç.", "Ruang memutar lagu, bukan podcast. Pilih lagu.", "रूम में गाने चलते हैं, पॉडकास्ट नहीं। कोई गाना चुनें।", "ルームで流せるのは曲だけで、ポッドキャストは流せません。曲を選んでください。", "룸에서는 팟캐스트가 아닌 곡만 재생돼요. 곡을 골라 주세요."],
     // at a party (Party Mode)
     ["Skip this one", "Saltar esta", "Pular esta", "Passer celui-ci", "Den hier überspringen", "Salta questo", "Bunu geç", "Lewati yang ini", "इसे छोड़ें", "この曲をスキップ", "이 곡 건너뛰기"],
     ["You asked to skip it", "Pediste saltarla", "Você pediu para pular", "Vous avez demandé à le passer", "Du willst ihn überspringen", "Hai chiesto di saltarlo", "Geçilmesini istedin", "Kamu minta dilewati", "आपने इसे छोड़ने को कहा", "スキップを希望しました", "건너뛰기를 요청했어요"],
@@ -565,6 +566,7 @@
       if (item && !item.error) {
         const id = item.id || ((await lookupCode(item.code).catch(() => null)) || {}).id;
         const m = id ? await trackMeta(id) : null;
+        if (id && isEpisode(id)) return { error: tt('Rooms play songs, not podcasts. Pick a song.') };
         if (m) return { songs: [{ id, title: m.name, artist: m.artist, image: m.image, duration: m.duration, ...(item.start || item.end ? { start: item.start, end: item.end || item.start + PART_LEN, timed: true } : {}) }] };
       }
       if (!maybeName(s)) return { error: tt('No song found by that name. Add the artist, or paste the song’s Spotify link.') };
@@ -889,7 +891,7 @@
     const look = async () => {
       const text = input.value.trim(), mine = ++turn;
       const link = spotifyListIn(text);
-      if (link) return take(link.type, link.id);
+      if (link && link.type !== 'show') return take(link.type, link.id);
       if (/spotify\.|^https?:/i.test(text)) return say(tt('That isn’t a link to an artist, an album or a playlist.'));
       if ([...text].length < 2) return say('');
       const { ok, data } = await getWorker('/search?what=artist&q=' + encodeURIComponent(text));

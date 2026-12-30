@@ -56,13 +56,13 @@ globalThis.fetch = async (input, init = {}) => {
 // has them in the order they were made, with everything the page asked of each. As the real one was
 // seen to do (December 2026): the first report of a song comes without its length; and with nobody
 // logged in it has a preview of 22 to 30 seconds, and sits at its end, silent but "playing", when it
-// was asked to start later than that.
+// was asked to start later than that. A podcast episode's preview is a minute.
 const FAKE_API = `(function(){
   window.__players=[];window.__preview=${'${PREVIEW}'};
   function make(el,opts,cb){
     const box=document.createElement('div');box.className='fake-embed';box.style.cssText='height:'+(opts.height||80)+'px;display:flex;align-items:center;padding:0 16px;color:#cfcfcf;font-size:14px';el.replaceWith(box);
     const p={asked:[],uri:null,pos:0,playing:false,dur:200000,box};let hear=null,last=0;
-    const len=()=>window.__preview?(p.id&&p.id.charCodeAt(4)%2?22075:29713):(window.__secs||{})[p.id]*1000||200000;
+    const len=()=>window.__preview?/episode/.test(p.uri||'')?60000:(p.id&&p.id.charCodeAt(4)%2?22075:29713):(window.__secs||{})[p.id]*1000||200000;
     const tell=()=>{box.textContent='Spotify: '+(p.uri?p.id.slice(0,5):'')+' '+(p.playing?'playing':'ready')+' '+(p.pos/1000).toFixed(0)+'s';if(hear&&p.uri)hear({data:{position:Math.round(p.pos),duration:len(),isPaused:!p.playing,isBuffering:false,playingURI:p.uri}});};
     const step=()=>{const t=performance.now();if(p.playing&&!(window.__preview&&p.from*1000>=len())){p.pos+=t-last;if(p.pos>=len()){p.pos=len();p.playing=false;}}last=t;};
     setInterval(()=>{if(!p.playing)return;step();tell();},250);

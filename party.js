@@ -235,7 +235,7 @@
     const ids = [];
     for (const piece of pieces) {
       const it = parseItem(String(piece));
-      if (it && !it.error && it.id && ID22.test(it.id)) ids.push(it.id);
+      if (it && !it.error && it.id && ID22.test(it.id) && !isEpisode(it.id)) ids.push(it.id);   // a mix is of songs
     }
     return ids;
   }
@@ -663,7 +663,7 @@
     // ---- reading the list
     function take(list, kind) {
       for (const t of list) {
-        if (!t || !ID22.test(t.id || '')) continue;
+        if (!t || !ID22.test(t.id || '') || t.kind === 'episode') continue;
         src.got++;
         if (songs.has(t.id)) src.twice++; else songs.set(t.id, { ...t });
       }

@@ -36,6 +36,9 @@
 //   GET  /live/room?code=k7m2&rev=12   the room, or { same: true } when nothing changed since rev 12
 //   POST /live/send           { code, me, track, start, end, picked, name }: someone asks for a song, at the part they want
 //   POST /live/host           { code, key, do, … }: the host plays, keeps, pins or removes songs, and runs the room
+// Podcasts: an episode's ID works wherever a song's does (see "Podcasts")
+//   GET  /episode?id=ID                        its chapters, and the part Spotify plays as its highlight
+//   GET  /spotify/list?type=show&id=ID         a podcast's newest episodes
 // Party Mode: spotiky.com/party, a short mix of a long playlist's best parts (see "Party Mode")
 //   GET  /spotify/playlist?id=ID               a whole public playlist by way of Spotify's Web API: { name, total, snapshot, pages }
 //   GET  /spotify/playlist/page?id=&snapshot=&page=   its songs, 100 a page
@@ -176,6 +179,7 @@ const ROUTES = {
   "POST /claim": claim,
   "GET /hook": getHook,
   "GET /spotify/list": spotifyList,
+  "GET /episode": getEpisode,
   "GET /spotify/playlist": apiPlaylist,
   "GET /spotify/playlist/page": apiPlaylistPage,
   "GET /spotify/tracks": apiTracks,
@@ -355,6 +359,8 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS list_pages_by_at ON list_pages (at)`,
   // How a check of something Spotiky depends on went (name "api": GET /spotify/health)
   `CREATE TABLE IF NOT EXISTS checks (name TEXT PRIMARY KEY, ok INTEGER NOT NULL, why TEXT, at INTEGER NOT NULL, until INTEGER NOT NULL)`,
+  // A podcast episode's chapters, from its description, and Spotify's highlight (GET /episode)
+  `CREATE TABLE IF NOT EXISTS episodes (id TEXT PRIMARY KEY, chapters TEXT NOT NULL, high_start INTEGER, high_end INTEGER, checked INTEGER NOT NULL)`,
   // An artist's ten most played songs on Spotify (GET /spotify/hits)
   `CREATE TABLE IF NOT EXISTS artist_tops (artist TEXT PRIMARY KEY, tracks TEXT NOT NULL, at INTEGER NOT NULL)`,
 ];
@@ -366,6 +372,7 @@ const COLUMNS = [
   ["spotify_links", "via", "TEXT NOT NULL DEFAULT 'signin'"],   // 'signin' (has tokens) or 'playlist' (proved with a code)
   ["songs", "explicit", "INTEGER"],    // 1 when Spotify marks the song explicit, 0 when not, NULL when it hasn't said
   ["songs", "artist_id", "TEXT"],      // the first artist's Spotify ID
+  ["songs", "kind", "TEXT"],           // 'episode' for a podcast episode, NULL for a song
 ];
 
 async function upgradeDB(db) {
@@ -2207,6 +2214,7 @@ async function getHook({ url, request, env }) {
   }
   const facts = await trackFacts(id);
   if (!facts) return json({ error: "Spotify doesn't know this song" }, 404);
+  if (facts.episode) return json({ error: "Best parts are for songs. A podcast episode has chapters (GET /episode)", episode: true }, 404);
   let found;
   try {
     found = await lyricsHook(facts, env);
@@ -2259,6 +2267,7 @@ function guessHook(duration) {
 // What LRCLIB needs to find a song: its title, first artist and length in seconds
 async function trackFacts(id) {
   const [title, html] = await Promise.all([oembedTitle(id), embedPage(id)]);
+  if (episodeIn(html)) return { episode: true };
   const name = title || (html && titleIn(html));
   if (!name) return null;
   const artist = html ? firstArtist(html) : null;
@@ -2537,15 +2546,16 @@ async function voteClips(db, list, items, who, auto) {
 // the page can say what's missing.
 const LIST_TYPES = new Set(["playlist", "album", "artist"]);
 async function spotifyList({ url, request, env }) {
-  const asked = url.searchParams.get("type"), type = LIST_TYPES.has(asked) ? asked : "playlist";
+  const asked = url.searchParams.get("type"), type = LIST_TYPES.has(asked) || asked === "show" ? asked : "playlist";
   const id = String(url.searchParams.get("id") || "");
   if (!ID_RE.test(id)) return json({ error: `That isn't a Spotify ${type}` }, 400);
   if (env.DB && !(await allow(env.DB, "list:" + (await ipKey(request, env)), 120, HOUR))) {
     return json({ error: "Too many playlists opened from here. Try again in a while." }, 429);
   }
+  if (type === "show") return showList(id, env);
   const entity = await embedEntity(type, id);
   if (!entity) return json({ error: noList(type) }, 404);
-  const reply = spotifyListReply(type, id, entity);
+  const reply = spotifyListReply(type, id, entity, true);
   if (type === "playlist" && entity.trackList.length >= 100) {
     const total = await playlistTotal(id);
     if (total > reply.tracks.length) reply.total = total;
@@ -2557,22 +2567,25 @@ async function spotifyList({ url, request, env }) {
 // is read (about 30 KB of a 500 KB page). Spotify sends that page with its tags to a plain browser
 // name like UA; a full Chrome one gets a lighter page without them.
 async function playlistTotal(id) {
+  const m = await headOf(`https://open.spotify.com/playlist/${id}`, /<meta name="music:song_count" content="(\d{1,6})"/);
+  return m ? Number(m[1]) : null;
+}
+// A tag in the head of one of Spotify's pages, as a match, or null. Reading stops at the tag.
+async function headOf(url, tag) {
   let reader = null;
   try {
-    const res = await fetch(`https://open.spotify.com/playlist/${id}`, { headers: { "User-Agent": UA } });
+    const res = await fetch(url, { headers: { "User-Agent": UA } });
     if (!res.ok || !res.body) return null;
     reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let text = "", read = 0;
-    while (read < 300000) {
+    let text = "";
+    while (text.length < 300000) {
       const { done, value } = await reader.read();
       if (done) break;
-      read += value.length;
       text += decoder.decode(value, { stream: true });
-      const m = text.match(/<meta name="music:song_count" content="(\d{1,6})"/);
-      if (m) return Number(m[1]);
+      const m = text.match(tag);
+      if (m) return m;
       if (text.includes("</head>")) return null;
-      text = text.slice(-400);   // a tag split between two pieces is still found
     }
     return null;
   } catch (err) {
@@ -2604,13 +2617,15 @@ async function embedEntity(type, id) {
   }
 }
 
-function spotifyListReply(type, id, e) {
+// Songs, and with episodes true a playlist's podcast episodes too (rooms and Party Mode take songs only)
+function spotifyListReply(type, id, e, episodes = false) {
   const tracks = [];
   for (const t of e.trackList) {
-    const m = String((t && t.uri) || "").match(/^spotify:track:([A-Za-z0-9]{22})$/);
-    if (!m || tracks.some(x => x.id === m[1])) continue;
+    const m = String((t && t.uri) || "").match(/^spotify:(track|episode):([A-Za-z0-9]{22})$/);
+    if (!m || (m[1] === "episode" && !episodes) || tracks.some(x => x.id === m[2])) continue;
     tracks.push({
-      id: m[1],
+      id: m[2],
+      ...(m[1] === "episode" ? { kind: "episode" } : {}),
       title: String(t.title || "").slice(0, 200),
       artist: String(t.subtitle || "").slice(0, 200),
       duration: Math.round((Number(t.duration) || 0) / 1000) || null,
@@ -3332,7 +3347,7 @@ async function songsBatch({ url, env }) {
   for (const r of results || []) {
     if (now - r.checked < SONG_KEEP) {
       songs[r.id] = { name: r.title, artist: r.artist || null, image: r.image || null, duration: r.duration || null,
-        explicit: r.explicit == null ? null : !!r.explicit, artistId: r.artist_id || null };
+        explicit: r.explicit == null ? null : !!r.explicit, artistId: r.artist_id || null, ...(r.kind ? { kind: r.kind } : {}) };
     }
   }
   const hooks = {};
@@ -3354,12 +3369,12 @@ async function songsBatch({ url, env }) {
   return json({ songs, hooks, missing: ids.filter(id => !songs[id]) }, 200, { "Cache-Control": "public, max-age=300" });
 }
 
-const songWrite = (db, id, song) => db.prepare(`INSERT INTO songs (id, title, artist, image, duration, explicit, artist_id, checked) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+const songWrite = (db, id, song) => db.prepare(`INSERT INTO songs (id, title, artist, image, duration, explicit, artist_id, kind, checked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT (id) DO UPDATE SET title = excluded.title, artist = COALESCE(excluded.artist, songs.artist),
   image = COALESCE(excluded.image, songs.image), duration = COALESCE(excluded.duration, songs.duration),
-  explicit = COALESCE(excluded.explicit, songs.explicit), artist_id = COALESCE(excluded.artist_id, songs.artist_id), checked = excluded.checked`)
+  explicit = COALESCE(excluded.explicit, songs.explicit), artist_id = COALESCE(excluded.artist_id, songs.artist_id), kind = COALESCE(excluded.kind, songs.kind), checked = excluded.checked`)
   .bind(id, song.title, song.artist || null, song.image || null, song.duration || null, typeof song.explicit === "boolean" ? Number(song.explicit) : null,
-    song.artistId || null, Date.now());
+    song.artistId || null, song.kind || null, Date.now());
 async function keepSong(db, id, song) {
   const write = () => songWrite(db, id, song).run();
   try {
@@ -3399,9 +3414,11 @@ async function search({ url, request, env, ctx }) {
   const country = /^[a-z]{2}$/.test(cc) && cc !== "xx" ? cc : "us";
   const what = url.searchParams.get("what") === "artist" ? "artist" : "track";
   const key = `${what === "artist" ? "artist:" : ""}${country}|${q.toLowerCase()}`;
-  const kept = await db.prepare("SELECT items, via, at FROM searches WHERE q = ?").bind(key).first();
+  const found = (await db.prepare("SELECT q, items, via, at FROM searches WHERE q IN (?, ?)").bind(key, "podcast:" + key).all()).results || [];
+  const kept = found.find(r => r.q === key) || null, keptPods = found.find(r => r.q !== key);
+  const pods = (keptPods && parseList(keptPods.items)) || [];
   const old = (() => { try { const a = JSON.parse(kept.items); return Array.isArray(a) ? a : null; } catch (err) { return null; } })();
-  const answer = (songs, via) => json({ [what === "artist" ? "artists" : "songs"]: songs, via }, 200, { "Cache-Control": "public, max-age=300" });
+  const answer = (songs, via) => json({ [what === "artist" ? "artists" : "songs"]: songs, ...(pods.length ? { podcasts: pods } : {}), via }, 200, { "Cache-Control": "public, max-age=300" });
   if (old && Date.now() - kept.at < (kept.via === "spotify" ? SEARCH_KEEP : SEARCH_KEEP_APPLE)) return answer(old, kept.via);
   if (!(await allow(db, "search:" + (await ipKey(request, env)), SEARCH_PER_HOUR, HOUR)) && !(await allowRoom(db, "search", url))) {
     return json({ error: "Too many searches from here. Paste the song's Spotify link instead, or try again in a while." }, 429);
@@ -3410,7 +3427,9 @@ async function search({ url, request, env, ctx }) {
   const app = searchApp(env);
   if (app && !searchPaused(env)) {
     try {
-      songs = await spotifyFind(env, q, country, what);
+      const fresh = [];
+      songs = await spotifyFind(env, q, country, what, fresh);
+      pods.splice(0, pods.length, ...fresh);
     } catch (err) {
       if (!(err instanceof SearchStop)) throw err;
       searchPause = { app: `${app.id}:${app.secret}`, until: Date.now() + (err.state === "busy" ? 30000 : 5 * 60000) };
@@ -3426,7 +3445,11 @@ async function search({ url, request, env, ctx }) {
   }
   const writes = [db.prepare(`INSERT INTO searches (q, items, via, at) VALUES (?, ?, ?, ?)
     ON CONFLICT (q) DO UPDATE SET items = excluded.items, via = excluded.via, at = excluded.at`).bind(key, JSON.stringify(songs), via, Date.now())];
-  if (via === "spotify" && what === "track") for (const song of songs) writes.push(songWrite(db, song.id, song));   // so GET /songs knows them
+  if (via === "spotify" && what === "track") {
+    for (const song of songs) writes.push(songWrite(db, song.id, song));   // so GET /songs knows them
+    writes.push(db.prepare(`INSERT INTO searches (q, items, via, at) VALUES (?, ?, ?, ?)
+      ON CONFLICT (q) DO UPDATE SET items = excluded.items, via = excluded.via, at = excluded.at`).bind("podcast:" + key, JSON.stringify(pods), via, Date.now()));
+  }
   if (Math.random() < 0.02) writes.push(db.prepare("DELETE FROM searches WHERE at < ?").bind(Date.now() - 2 * SEARCH_KEEP));
   const keep = db.batch(writes).catch(err => console.log(`search: couldn't keep the answer for "${q}": ${err}`));
   if (ctx && ctx.waitUntil) ctx.waitUntil(keep); else await keep;
@@ -3453,22 +3476,27 @@ async function searchFromBrowser({ body, request, env }) {
 
 // Spotify's search, as the songs it found. A token that ran out early is asked for again, a
 // country Spotify isn't in is searched without a market, and a 502 or 503 is tried once more.
-async function spotifyFind(env, q, country, what = "track") {
-  let market = country.toUpperCase();
-  for (let attempt = 0; attempt < 3; attempt++) {
+// With pods (a list), the podcasts and episodes found in the same request go in it. Should Spotify
+// refuse to look for those, it's asked for the songs alone, and for a day podcasts aren't asked for.
+let podsRefused = 0;
+async function spotifyFind(env, q, country, what = "track", pods = null) {
+  let market = country.toUpperCase(), withPods = !!pods && what === "track" && Date.now() > podsRefused;
+  for (let attempt = 0; attempt < 5; attempt++) {
     const token = await spotifyAccess(env);
-    const ask = () => fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: what, limit: String(SEARCH_SONGS), ...(market ? { market } : {}) })}`,
+    const ask = () => fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: withPods ? "track,show,episode" : what, limit: String(SEARCH_SONGS), ...(market ? { market } : {}) })}`,
       { headers: { "Authorization": `Bearer ${token}` } });
     let res = await ask();
     if (res.status >= 500) {
       await new Promise(done => setTimeout(done, 300));
       res = await ask();
     }
-    if (res.status === 401) { searchToken = null; continue; }
+    if (res.status === 401 && attempt < 2) { searchToken = null; continue; }
+    if (withPods && (res.status === 400 || res.status === 403)) { withPods = false; podsRefused = Date.now() + DAY; continue; }
     if (res.status === 400 && market) { market = ""; continue; }
     if (res.status === 429) throw new SearchStop("busy");
     if (!res.ok) throw new SearchStop(`refused ${res.status}`);
     const data = await res.json().catch(() => null);
+    if (withPods) pods.push(...podcastsIn(data, "show"), ...podcastsIn(data, "episode"));
     const list = data && data[what === "artist" ? "artists" : "tracks"];
     const found = list && Array.isArray(list.items) ? list.items : [];
     const had = new Set();
@@ -3492,6 +3520,15 @@ async function spotifyFind(env, q, country, what = "track") {
     });
   }
   throw new SearchStop("token expired");
+}
+
+// The first two podcasts, or episodes, a search found
+function podcastsIn(data, kind) {
+  const list = data && data[kind + "s"], items = list && Array.isArray(list.items) ? list.items : [];
+  return items.filter(p => p && ID_RE.test(p.id || "") && p.name).slice(0, 2).map(p => {
+    const pictures = (Array.isArray(p.images) ? p.images : []).filter(i => i && SPOTIFY_IMAGE_RE.test(i.url || "")).sort((a, b) => (a.width || 0) - (b.width || 0));
+    return { kind, id: p.id, title: String(p.name).slice(0, 200), thumb: (pictures[0] || {}).url || null, duration: Number.isFinite(p.duration_ms) ? Math.round(p.duration_ms / 1000) : null };
+  });
 }
 
 // Apple's search, for when Spotify's isn't there: names from the iTunes Store, IDs from the matcher
@@ -3939,6 +3976,7 @@ function partsOf(votes) {
   return out;
 }
 
+const NO_PODCASTS = "Rooms play songs, not podcasts";
 async function liveSend({ body, request, env }) {
   if (!env.DB) return notSetUp();
   const db = env.DB;
@@ -3984,6 +4022,7 @@ async function liveSend({ body, request, env }) {
     if (!chat && !(await allow(db, `new:${room.code}:${ip}`, NEW_PER_HOUR, HOUR))) return json({ error: "Too many songs sent from here. Try again in a while." }, 429);
     const facts = await factsOf(db, track);
     if (!facts) return json({ error: "Spotify doesn't know this song" }, 404);
+    if (facts.kind === "episode") return json({ error: NO_PODCASTS }, 400);
     await db.prepare(`INSERT INTO room_songs (room, track, title, artist, image, duration, state, at) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?)
       ON CONFLICT (room, track) DO NOTHING`).bind(room.code, track, facts.title, facts.artist, facts.image, facts.duration, now).run();
   }
@@ -4040,6 +4079,7 @@ async function hostSong({ db, body, track, code, now }) {
   if (!row) {
     const facts = await factsOf(db, track);
     if (!facts) return { error: "Spotify doesn't know this song", status: 404 };
+    if (facts.kind === "episode") return { error: NO_PODCASTS };
     await db.prepare(`INSERT INTO room_songs (room, track, title, artist, image, duration, state, at) VALUES (?, ?, ?, ?, ?, ?, 'passed', ?)
       ON CONFLICT (room, track) DO NOTHING`).bind(code, track, facts.title, facts.artist, facts.image, facts.duration, now).run();
     row = await get();
@@ -4240,7 +4280,8 @@ async function songsFor(itemsOrId, db) {
 // A song's title and artists. The title comes from Spotify's oEmbed API (the embed page
 // stopped carrying a <title>); the artists come from the embed page.
 async function songInfo(id) {
-  const [oembed, html] = await Promise.all([oembedTitle(id), embedPage(id)]);
+  const [oembed, html] = await Promise.all([oembedTitle(id), embedPage(id)]), episode = episodeIn(html);
+  if (episode && episode.title) return { title: episode.title, artist: episode.artist };
   const title = oembed || (html && titleIn(html));
   return title ? { title, artist: (html && artistsIn(html)) || null } : null;
 }
@@ -4250,25 +4291,160 @@ async function oembedTitle(id) {
   return data && typeof data.title === "string" && data.title.trim() ? data.title.trim() : null;
 }
 
-// Spotify's oEmbed answer for a song: its title and a 300px cover
+// Spotify's oEmbed answer for a song or an episode: its title and a 300px cover
 async function oembedData(id) {
-  try {
-    const page = encodeURIComponent(`https://open.spotify.com/track/${id}`);
-    const res = await fetch(`https://open.spotify.com/oembed?url=${page}`, { headers: { "User-Agent": UA } });
-    return res.ok ? await res.json() : null;
-  } catch (err) {
-    return null;
+  for (const type of ["track", "episode"]) {
+    try {
+      const page = encodeURIComponent(`https://open.spotify.com/${type}/${id}`);
+      const res = await fetch(`https://open.spotify.com/oembed?url=${page}`, { headers: { "User-Agent": UA } });
+      if (res.ok) return await res.json();
+      if (res.status !== 404) return null;
+    } catch (err) {
+      return null;
+    }
   }
+  return null;
 }
 
-// The public embed page: it carries the preview MP3 and the artists
+// The public embed page: it carries the preview MP3 and the artists. For an ID that isn't a song's,
+// Spotify answers 200 with "Page not found" in the page's data; it may be a podcast episode's.
+const NOT_THERE = /"pageProps":\s*\{"status":4\d\d/;
 async function embedPage(id) {
-  try {
-    const res = await fetch(`https://open.spotify.com/embed/track/${id}`, { headers: { "User-Agent": UA } });
-    return res.ok ? await res.text() : null;
-  } catch (err) {
-    return null;
+  for (const type of ["track", "episode"]) {
+    try {
+      const res = await fetch(`https://open.spotify.com/embed/${type}/${id}`, { headers: { "User-Agent": UA } });
+      const html = res.ok ? await res.text() : null;
+      if (html && !NOT_THERE.test(html)) return html;
+      if (!html && res.status !== 404) return null;
+    } catch (err) {
+      return null;
+    }
   }
+  return null;
+}
+
+// ---- Podcasts ----------------------------------------------------------------------------------------
+// An episode's ID looks like a song's (22 letters and digits) and never is one, so episodes go
+// wherever songs do: links, lists and codes hold the bare ID, and looking it up says which it is
+// (kind "episode"). Its "artist" is its podcast's name. Best parts, trending, live rooms and Party
+// Mode are for songs; an episode has chapters instead, read from the times in its description.
+// Spotify's embed page data for one song or episode
+function embedData(html) {
+  const m = String(html || "").match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+  try { return m ? JSON.parse(m[1]).props.pageProps.state.data.entity || null : null; } catch (err) { return null; }
+}
+const largest = list => (Array.isArray(list) ? list : []).filter(i => i && SPOTIFY_IMAGE_RE.test(i.url || ""))
+  .sort((a, b) => (b.maxWidth || b.width || 0) - (a.maxWidth || a.width || 0))[0] || null;
+// The episode an embed page is for, or null when it's a song's page
+function episodeIn(html) {
+  if (!html || !/"type":\s*"episode"/.test(html)) return null;
+  const e = embedData(html);
+  if (!e || e.type !== "episode") return null;
+  const image = largest(e.relatedEntityCoverArt), show = String(e.relatedEntityUri || "").match(/^spotify:show:([A-Za-z0-9]{22})$/);
+  const high = String((e.audioPreview || {}).url || "").match(/\/clip_(\d{1,8})_(\d{1,8})\./);   // Spotify's highlight, in milliseconds, for shows it hosts
+  return { title: String(e.name || e.title || "").trim().slice(0, 200) || null, artist: String(e.subtitle || "").trim().slice(0, 200) || null,
+    image: image ? image.url : null, duration: Math.round((Number(e.duration) || 0) / 1000) || null, explicit: typeof e.isExplicit === "boolean" ? e.isExplicit : null,
+    artistId: null, kind: "episode", show: show ? show[1] : null,
+    highlight: high && Number(high[2]) > Number(high[1]) ? { start: Math.round(high[1] / 1000), end: Math.round(high[2] / 1000) } : null };
+}
+
+// Chapters from a description, whose lines come run together: "(00:00) - Intro(03:04) - Sponsors",
+// "00:00:00 Start00:00:32 Intro". The longest run of three or more rising times, from near the start.
+function chaptersIn(text, duration) {
+  const s = String(text || ""), found = [];
+  for (const m of s.matchAll(/(?<![\d:])[([]?((?:\d{1,2}:)?\d{1,2}:\d{2})[)\]]?(?![\d:])/g)) {
+    found.push({ at: m[1].split(":").reduce((n, p) => n * 60 + Number(p), 0), from: m.index, to: m.index + m[0].length });
+  }
+  let best = [], run = [];
+  for (const f of found) {
+    if (duration && f.at >= duration) continue;
+    run = run.length && f.at > run[run.length - 1].at ? [...run, f] : [f];
+    if (run.length > best.length) best = run;
+  }
+  if (best.length < 3 || best[0].at > 600) return [];
+  const usual = [];
+  return best.slice(0, 100).map((c, i, all) => {
+    const next = all[i + 1];
+    let title = s.slice(c.to, next ? next.from : c.to + 400).replace(/[\s\u200b-\u200f\u2060\ufeff]+/g, " ").replace(/^[\s\-–—:|•.]+/, "").replace(/[\s\-–—|•]+$/, "");
+    if (!next) {   // after the last one comes the rest of the description
+      title = title.split(/https?:|www\.|\blearn more\b|\bdisclaimer\b|\bfollow\b|\bsubscribe\b|\bsponsors?:|\bcredits?:|\bnote:|\bthis is a public episode\b|\s[-–—]{2,}|\s#\w/i)[0]
+        .split(/\b[A-Z][A-Z ]{5,}:|(?<=[a-z.!?)])(?=(?:Follow|Thank|Get|Check|Sign|Join|Watch|Listen|Visit|Music|Email|Support|Produced|Links?|Our|If you)\b)/)[0].trim();
+      const most = Math.max(40, ...usual);
+      if (title.length > most) title = title.slice(0, most).replace(/\s+\S*$/, "") + "…";
+    }
+    usual.push(title.length);
+    return { at: c.at, title: title.slice(0, 140) };
+  }).filter(c => c.title);
+}
+
+// The description of an episode, whole, from its page's head on open.spotify.com
+const episodeText = async id => {
+  const m = await headOf(`https://open.spotify.com/episode/${id}`, /<meta name="description" content="([^"]*)"/);
+  return m ? entities(m[1]) : null;
+};
+const EPISODE_KEEP = 7 * DAY;
+const episodeWrite = (db, id, chapters, highlight) => db.prepare(`INSERT INTO episodes (id, chapters, high_start, high_end, checked) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT (id) DO UPDATE SET chapters = excluded.chapters, high_start = COALESCE(excluded.high_start, episodes.high_start),
+  high_end = COALESCE(excluded.high_end, episodes.high_end), checked = excluded.checked`)
+  .bind(id, JSON.stringify(chapters), highlight ? highlight.start : null, highlight ? highlight.end : null, Date.now());
+
+// GET /episode?id=ID → { id, chapters: [{ at, title }], highlight: { start, end } | null }
+async function getEpisode({ url, request, env }) {
+  if (!env.DB) return notSetUp();
+  const db = env.DB, id = String(url.searchParams.get("id") || "");
+  if (!ID_RE.test(id)) return json({ error: "That isn't a podcast episode" }, 400);
+  const reply = (chapters, highlight) => json({ id, chapters, highlight }, 200, { "Cache-Control": "public, max-age=3600" });
+  const kept = await db.prepare("SELECT * FROM episodes WHERE id = ?").bind(id).first();
+  const old = kept && [parseList(kept.chapters) || [], kept.high_start != null ? { start: kept.high_start, end: kept.high_end } : null];
+  if (kept && Date.now() - kept.checked < EPISODE_KEEP) return reply(...old);
+  if (!(await allow(db, "episode:" + (await ipKey(request, env)), 240, HOUR))) {
+    return old ? reply(...old) : json({ error: "Too many episodes looked up from here. Try again in a while." }, 429);
+  }
+  const [html, text] = await Promise.all([embedPage(id), episodeText(id)]);
+  const e = episodeIn(html);
+  if (!e || text == null) return old ? reply(...old) : json({ error: e || !html ? "Spotify isn't answering right now. Try again in a moment." : "That isn't a podcast episode" }, e || !html ? 502 : 404, NO_STORE);
+  const chapters = chaptersIn(text, e.duration);
+  await db.batch([songWrite(db, id, e), episodeWrite(db, id, chapters, e.highlight)]);
+  return reply(chapters, e.highlight);
+}
+
+// A podcast's newest episodes (Spotify's page for it lists about 12, each with its description), or
+// just the newest, from its embed page, when that page doesn't say
+async function showEpisodes(id) {
+  let page = null;
+  try {
+    const res = await fetch(`https://open.spotify.com/show/${id}`, { headers: { "User-Agent": UA } });
+    page = res.ok ? await res.text() : null;
+  } catch (err) { /* the embed page, then */ }
+  const at = page ? page.indexOf('<script id="initialState"') : -1, from = at < 0 ? -1 : page.indexOf(">", at) + 1;
+  try {
+    const state = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(page.slice(from, page.indexOf("</script>", from))), c => c.charCodeAt(0))));
+    const show = state.entities.items[`spotify:show:${id}`], list = Object.values(show).find(v => v && Array.isArray(v.items) && v.items.some(i => i && i.entity));
+    const name = String(show.name || "").slice(0, 200), cover = largest((show.coverArt || {}).sources), episodes = [];
+    for (const { entity } of list.items) {
+      const e = entity && entity.data, m = String((e && e.uri) || "").match(/^spotify:episode:([A-Za-z0-9]{22})$/);
+      if (!m || !e.name || (e.playability && e.playability.playable === false)) continue;
+      const image = largest((e.coverArt || {}).sources) || cover, duration = Math.round(((e.duration || {}).totalMilliseconds || 0) / 1000) || null;
+      episodes.push({ id: m[1], title: String(e.name).trim().slice(0, 200), artist: name || null, image: image ? image.url : null, duration, kind: "episode",
+        chapters: chaptersIn(e.description, duration) });
+    }
+    if (episodes.length) return { name, image: cover ? { url: cover.url } : null, total: Number(list.totalCount) || episodes.length, episodes };
+  } catch (err) { /* a page that doesn't say what it did */ }
+  try {
+    const res = await fetch(`https://open.spotify.com/embed/show/${id}`, { headers: { "User-Agent": UA } });
+    const html = res.ok ? await res.text() : null, e = episodeIn(html), uri = String(((html && embedData(html)) || {}).uri || "").match(/^spotify:episode:([A-Za-z0-9]{22})$/);
+    if (e && e.title && uri) return { name: e.artist || "", image: e.image ? { url: e.image } : null, total: null, episodes: [{ id: uri[1], title: e.title, artist: e.artist, image: e.image, duration: e.duration, kind: "episode" }] };
+  } catch (err) { /* nothing, then */ }
+  return null;
+}
+async function showList(id, env) {
+  const show = await showEpisodes(id);
+  if (!show) return json({ error: "Spotify doesn't show this podcast" }, 404);
+  if (env.DB) {   // kept, so its episodes' names, covers and chapters come in one answer
+    const writes = show.episodes.flatMap(e => [songWrite(env.DB, e.id, e), ...(e.chapters ? [episodeWrite(env.DB, e.id, e.chapters, null)] : [])]);
+    await env.DB.batch(writes).catch(async () => { await upgradeDB(env.DB); await env.DB.batch(writes); });
+  }
+  return json({ type: "show", id, name: show.name, by: "", image: show.image, total: show.total, tracks: show.episodes.map(({ chapters, ...e }) => e) }, 200, { "Cache-Control": "public, max-age=600" });
 }
 
 // The title on an embed page, for when oEmbed doesn't answer
@@ -4336,6 +4512,9 @@ function wordFor(code, words) {
 
 // A song's title, artists, cover and length, from its oEmbed answer and its embed page
 function factsFrom(oe, html) {
+  const episode = episodeIn(html);
+  if (episode && episode.title) return { ...episode, image: episode.image || (coverFrom(oe) || {}).url || null };
+  if (!html && oe && /\/embed\/episode\//.test(oe.iframe_url || "")) return { title: oe.title, artist: null, image: (coverFrom(oe) || {}).url || null, duration: null, explicit: null, artistId: null, kind: "episode" };
   const title = (oe && typeof oe.title === "string" && oe.title.trim()) || (html && titleIn(html));
   const cover = (html && coverIn(html)) || coverFrom(oe);
   return { title: title || null, artist: (html && artistsIn(html)) || null, image: (cover && cover.url) || null, duration: (html && durationIn(html)) || null,
@@ -4345,7 +4524,7 @@ const explicitIn = html => { const m = html.match(/"isExplicit":\s*(true|false)/
 const artistIdIn = html => { const m = html.match(/spotify:artist:([A-Za-z0-9]{22})/) || html.match(/open\.spotify\.com\/artist\/([A-Za-z0-9]{22})/); return m ? m[1] : null; };
 // The same for a song by its ID: what's kept in the table songs, else read from Spotify and kept
 async function factsOf(db, id) {
-  const known = await db.prepare("SELECT title, artist, image, duration FROM songs WHERE id = ?").bind(id).first();
+  const known = await db.prepare("SELECT title, artist, image, duration, kind FROM songs WHERE id = ?").bind(id).first();
   if (known && known.title) return known;
   const [oe, html] = await Promise.all([oembedData(id), embedPage(id)]);
   const song = factsFrom(oe, html);
@@ -4393,6 +4572,7 @@ async function preview(url, env, ctx) {
       duration: song.duration,
       explicit: song.explicit,
       artistId: song.artistId,
+      ...(song.kind ? { kind: song.kind } : {}),
       source: previewUrl ? "embed" : null,
     });
   } catch (err) {
@@ -4715,7 +4895,7 @@ function pageRoute(url) {
   if (party) return { kind: "party", id: party[1], n: url.searchParams.get("n"), c: url.searchParams.get("c") };
   const live = path.match(/^\/live\/([0-9a-z]{4,6})(?:\/screen)?\/?$/i);
   if (live) return { kind: "live", code: live[1].toLowerCase() };
-  const album = path.match(/^\/(album|artist)\/([a-zA-Z0-9]{22})\/?$/);   // open.spotify.com/album/ID with f→k
+  const album = path.match(/^\/(album|artist|show)\/([a-zA-Z0-9]{22})\/?$/);   // open.spotify.com/album/ID with f→k
   if (album) return { kind: "spotify", type: album[1], id: album[2] };
   const pl = path.match(/^\/playlist(?:\/(.*))?$/i);
   if (pl) {
@@ -4729,8 +4909,8 @@ function pageRoute(url) {
   }
   const coded = stripVS(full).match(CODE_IN_PATH_RE);
   if (coded) return { kind: "code", code: coded[1], ...codeRangeIn(coded[2]) };
-  const track = full.match(/^\/track\/([a-zA-Z0-9]{22})/);
-  if (track) return { kind: "track", id: track[1], ...rangeIn(full.slice(track[0].length)) };
+  const track = full.match(/^\/(track|episode)\/([a-zA-Z0-9]{22})/);
+  if (track) return { kind: "track", id: track[2], episode: track[1] === "episode", ...rangeIn(full.slice(track[0].length)) };
   // The oldest links: spotiky.com/?track=ID&t=83
   const old = path === "/" && url.searchParams.get("track");
   const oldId = old && (old.match(/(?:track[/:])([a-zA-Z0-9]{22})/) || old.match(/^([a-zA-Z0-9]{22})$/));
@@ -4788,14 +4968,14 @@ async function previewFor(route, env, request) {
   return playlistCard(route.pieces, db, null, hashOf(route.pieces.join(",")));
 }
 
-async function trackCard({ id, start, end }, linkCode, db) {
+async function trackCard({ id, start, end, episode }, linkCode, db) {
   const [song, codes] = await Promise.all([songDetails(id), db ? songCodesFor(db, id).catch(() => []) : []]);
   const shown = [];
   for (const c of [linkCode, ...codes]) if (c && !shown.some(s => canon(s) === canon(c))) shown.push(c);
   const description = [clipText(start, end), ...shown].join(" · ");
-  if (!song) return { type: "music.song", title: "Play this song on Spotiky", description, color: GREEN };
+  if (!song) return { type: episode ? "website" : "music.song", title: `Play this ${episode ? "episode" : "song"} on Spotiky`, description, color: GREEN };
   return {
-    type: "music.song",
+    type: song.kind === "episode" ? "website" : "music.song",
     title: song.title,
     description,
     author: song.artist ? { name: song.artist, url: song.artistUrl } : null,
@@ -4851,6 +5031,11 @@ async function profileCard(db, handle) {
 // While the song details are still on their way, a card that needs none of them
 // spotiky.com/playlist/<Spotify ID> and /album/<ID>: a Spotify playlist or album, each song at its best part
 async function spotifyListCard({ type, id }) {
+  if (type === "show") {
+    const show = await showEpisodes(id);
+    return show && { type: "website", title: show.name || "A podcast", description: ["Its newest episodes, from any moment", show.episodes[0].title].join(" · "),
+      image: show.image ? { ...show.image, alt: `Cover of ${show.name || "the podcast"}` } : null, color: GREEN };
+  }
   const e = await embedEntity(type, id);
   if (!e) return null;
   const list = spotifyListReply(type, id, e);
@@ -4915,7 +5100,7 @@ function fallbackCard(route) {
   if (route.kind === "party") return { type: "music.playlist", title: "A long playlist? Here are the good parts.", description: "A short mix of a Spotify playlist's best parts: shuffled, no song twice.", color: GREEN };
   if (route.kind === "profile") return { type: "profile", title: `@${route.handle} on Spotiky`, description: "Playlists and clips on Spotiky.", color: GREEN };
   if (route.kind === "track" || route.kind === "code") {
-    return { type: "music.song", title: "Play this song on Spotiky", description: [clipText(route.start, route.end), route.code].filter(Boolean).join(" · "), color: GREEN };
+    return { type: route.episode ? "website" : "music.song", title: `Play this ${route.episode ? "episode" : "song"} on Spotiky`, description: [clipText(route.start, route.end), route.code].filter(Boolean).join(" · "), color: GREEN };
   }
   return { type: "music.playlist", title: "A Spotiky playlist", description: "Songs and clips that play one after another.", color: GREEN };
 }
@@ -5019,7 +5204,11 @@ async function cachedSong(id) {
 }
 
 async function songFromSpotify(id) {
-  const [oe, html] = await Promise.all([oembedData(id), embedPage(id)]);
+  const [oe, html] = await Promise.all([oembedData(id), embedPage(id)]), episode = episodeIn(html);
+  if (episode && episode.title) {
+    return { title: episode.title, artist: episode.artist, artistUrl: episode.show ? `https://open.spotify.com/show/${episode.show}` : null,
+      image: episode.image ? { url: episode.image } : coverFrom(oe), color: colorIn(html) || null, kind: "episode" };
+  }
   const title = (oe && typeof oe.title === "string" && oe.title.trim()) || (html && titleIn(html));
   if (!title) return null;
   return {

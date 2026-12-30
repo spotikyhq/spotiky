@@ -48,7 +48,7 @@ check(await p.isVisible('#historyPanel'), 'your listening history opens from its
 const es = await open(await visitor({ phone: true, locale: 'es-ES' }), '/');
 await es.waitForSelector('.pitch');
 const esRows = await es.$$eval('.pitch li', ls => ls.map(l => l.querySelector('b').textContent + ' / ' + l.querySelector('.pitch-words > span').textContent.replace(/\s+/g, ' ').trim()));
-check(esRows[0] === 'Cualquier canción, desde cualquier segundo. / Escribe su nombre o pega su enlace.'
+check(esRows[0] === 'Cualquier canción o pódcast, desde cualquier segundo. / Escribe su nombre o pega su enlace.'
   && esRows[1] === 'Playlists enteras, cada canción desde su mejor parte. / Pega una playlist o un álbum de Spotify, o usa tu historial de escucha.'
   && /^¿2500 canciones\?/.test(esRows[4]) && await text(es, '.top-notes .fine') === 'Inicia sesión en Spotify en este navegador para oír canciones completas. Cómo copiar una playlist entera',
   `in Spanish too: ${esRows[3]}`);

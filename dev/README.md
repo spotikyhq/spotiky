@@ -50,9 +50,10 @@ Browser (Playwright and Chrome):
     NODE_PATH=$(npm root -g) node e2e_live.mjs ../.. [screenshot-folder] [archivo.woff2]
     NODE_PATH=$(npm root -g) node e2e_party_mode.mjs ../.. [screenshot-folder] [archivo.woff2]
     NODE_PATH=$(npm root -g) node e2e_quick.mjs ../.. [screenshot-folder] [archivo.woff2]
+    NODE_PATH=$(npm root -g) node e2e_podcasts.mjs ../.. [screenshot-folder] [archivo.woff2]
     NODE_PATH=$(npm root -g) node e2e_autostart.js ../../index.html
 
-`e2e_collection.mjs`, `e2e_profile.mjs`, `e2e_bestparts.mjs`, `e2e_party.mjs`, `e2e_live.mjs`, `e2e_party_mode.mjs` and `e2e_quick.mjs` run the page
+`e2e_collection.mjs`, `e2e_profile.mjs`, `e2e_bestparts.mjs`, `e2e_party.mjs`, `e2e_live.mjs`, `e2e_party_mode.mjs`, `e2e_quick.mjs` and `e2e_podcasts.mjs` run the page
 against the real Worker code, so they need the `worker.mjs` build above. `e2e_live.mjs` can measure the
 posters with their own typeface when it's given the file (`archivo-latin-wdth-normal.woff2` from the npm package
 `@fontsource-variable/archivo`).
@@ -190,6 +191,26 @@ rooms. In the Worker it's the "Party Mode" parts.
 
 The page and the guests' party words are in the site's languages (`PARTY_WORDS` in `party.js`); the host's
 new controls are in English, like the rest of the host's page.
+
+## Podcasts
+
+An episode's ID looks like a song's and is never one, so episodes go wherever songs do: links, lists,
+codes and drafts hold the bare ID. Looking an ID up says which it is (`kind: "episode"`, kept in
+`songs.kind`), and the page remembers it (`isEpisode`), which decides `spotify:episode:` or
+`spotify:track:` for the player and `/episode/ID` or `/track/ID` for the address.
+
+- **For an episode's ID, Spotify's song page answers 200** with "Page not found" in its data. `embedPage`
+  reads the page's own status and then asks for the episode's page.
+- **Chapters** (`GET /episode?id=`) are the times in the episode's description, read from the `description`
+  tag in its page's head. Its lines come run together (`(00:00) - Intro(03:04) - Sponsors`), so
+  `chaptersIn` takes the longest run of three or more rising times. A show that lists none has none:
+  the page says so. When Spotify hosts the show, the part it picked as a preview is offered too.
+- **A podcast's link** (`/show/ID`, `GET /spotify/list?type=show`) brings its newest episodes: about 12, all
+  its page lists. When that page can't be read, the newest one, from the embed page.
+- **Search** asks Spotify for `track,show,episode` in one request. If Spotify refuses that, it's asked for
+  songs alone, and podcasts aren't asked for again for a day.
+- **Without a Spotify login** an episode plays a 60-second preview (a song's is 30).
+- **Songs only:** best parts, trending, live rooms, Party Mode and the clips for Discord.
 
 ## Search by name
 
