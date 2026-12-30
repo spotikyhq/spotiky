@@ -4302,10 +4302,12 @@ function roomPart(body) {
 
 // A party: a room opened from Party Mode with its mix as the host's list, in the mix's order.
 // POST /live/open { list: { type: "party", id, snapshot, name, source, total, seed }, songs: [ID, …], clip, skips, startAt }
+// A room with any list from the song list page (a chart, a playlist, songs pasted in) is the same,
+// with list type "songs": "Open a live room" there opens it in one tap.
 // The songs' names come from what Spotiky already has (the playlist's pages from the Web API, songs
 // looked up before, the playlist's embed page), else from the Web API; a song nobody can name is left
 // out, and the room says how many were (list.left).
-const PARTY_SOURCES = new Set(["api", "embed", "paste"]);
+const PARTY_SOURCES = new Set(["api", "embed", "paste", "chart", "playlist", "album", "artist", "list"]);
 const ROOM_CLIPS = new Set([15, 22, 30]);    // seconds of each song, in a room that plays the same length of each
 const ROOM_SKIPS = new Set([0, 2, 3, 5, 10]); // skip votes that take a song off, 0 for none
 const SKIPS_PER_HOUR = 900;
@@ -4313,13 +4315,14 @@ const roomStart = (v, now) => Number.isInteger(v) && v > now && v < now + DAY;
 
 function partyIn(body) {
   const l = body.list;
-  if (!l || typeof l !== "object" || l.type !== "party") return null;
+  if (!l || typeof l !== "object" || (l.type !== "party" && l.type !== "songs")) return null;
   const ids = Array.isArray(body.songs) ? body.songs.map(String) : [];
   if (!ids.length || ids.length > ROOM_SONGS || !ids.every(i => ID_RE.test(i)) || new Set(ids).size !== ids.length) {
     return { error: `Send the mix: 1 to ${ROOM_SONGS} songs, each once` };
   }
   const name = roomText(String(l.name || "").slice(0, 100), 100, "playlist's name");
   return {
+    type: l.type,
     id: ID_RE.test(String(l.id || "")) ? String(l.id) : null,
     snapshot: typeof l.snapshot === "string" && l.snapshot && l.snapshot.length <= 200 ? l.snapshot : null,
     ids,
@@ -4412,14 +4415,15 @@ async function liveOpen({ body, request, env }) {
   if (party) {
     const found = await partySongs(db, env, party);
     if (!found.tracks.length) return json({ error: "Spotify doesn't know these songs", field: "list" }, 404);
-    list = { type: "party", id: party.id, name: party.name, source: party.source, total: party.total, seed: party.seed, left: found.left };
+    list = { type: party.type, id: party.id, name: party.name, source: party.source, total: party.total, seed: party.seed, left: found.left };
     tracks = found.tracks;
   }
   const code = await freshRoom(db);
   if (!code) return serverError(new Error("no free room code"));
   const key = randomToken(), now = Date.now();
   const opts = { from, list, per: roomPer(body.per) || 3, order: "asked", names: true, next: true, chat: "", votes: false,
-    clip: ROOM_CLIPS.has(body.clip) ? body.clip : null, skips: ROOM_SKIPS.has(body.skips) ? body.skips : party ? 3 : 0, startAt: roomStart(body.startAt, now) ? body.startAt : null };
+    clip: ROOM_CLIPS.has(body.clip) ? body.clip : null, skips: ROOM_SKIPS.has(body.skips) ? body.skips : party && party.type === "party" ? 3 : 0,
+    startAt: roomStart(body.startAt, now) ? body.startAt : null };
   const writes = [db.prepare("INSERT INTO rooms (code, key, title, opts, made, seen) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(code, await sha256hex(key), title.value || (party ? "What should we play?" : "What should I play next?"), JSON.stringify(opts), now, now)];
   if (tracks.length) {   // the list in one statement, its order kept as "place"

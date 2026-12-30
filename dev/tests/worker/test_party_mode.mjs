@@ -210,6 +210,10 @@ check(st === 400, '501 songs: 400');
 [st, r] = await post('/live/open', { list: { type: 'party', name: 'x' }, songs: [tid(1)], startAt: Date.now() + 3 * 86400000, clip: 21, skips: 4 }, env);
 check(st === 200 && r.room.startAt === null && r.room.clip === null && r.room.skips === 3, 'a start time more than a day off, an odd clip length or skip count: left at the defaults');
 
+[st, r] = await post('/live/open', { title: 'What should we play?', from: 'any', list: { type: 'songs', id: LIST, name: 'Top 50', source: 'playlist', total: 3 }, songs: [tid(20), tid(4), tid(30)] }, env);
+check(st === 200 && r.room.list.type === 'songs' && r.room.list.name === 'Top 50' && r.room.songs.map(s => s.id).join() === [tid(20), tid(4), tid(30)].join() && r.room.skips === 0 && r.room.clip === null && r.room.from === 'any',
+  'any list from the song list page (type songs): its songs in order, anyone can send a song, and no skip votes or clip length unless asked');
+
 console.log('### Skip votes');
 const me = n => ('guest' + n).padEnd(20, 'x');
 [st, r] = await post('/live/send', { code, me: me(1), skip: true }, env);

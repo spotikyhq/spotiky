@@ -288,25 +288,25 @@ addListener(e,f){if(e==='playback_update')cb=f;}};
   await page.waitForSelector('#genreInput', { timeout: 8000 });
   const heads = (await page.$$eval('#sourceHead h3', hs => hs.map(h => h.textContent))).filter(h => h !== 'Trending on Spotiky');   // there once songs have played
   check(heads.join() === 'Worldwide,By country,By genre,Any scene,From Spotiky', `the charts page: ${heads.join(', ')}`);
-  const world = await page.$$eval('#sourceHead h3:first-of-type + .chart-list a', as => as.map(a => [a.getAttribute('href'), a.firstChild.textContent]));
-  check(world.map(w => w[1]).join() === 'Top 50, worldwide,Top Songs, worldwide,Viral Hits' && world[0][0] === '/playlist/37i9dQZEVXbMDoHDwVN2tF',
-    `worldwide: ${world.map(w => w[1]).join(', ')}, each a Spotify playlist with best parts`);
+  const world = await page.$$eval('#sourceHead h3:first-of-type + .chart-list a', as => as.map(a => [a.getAttribute('href'), [...a.childNodes].find(n => n.nodeType === 3).textContent]));
+  check(world.map(w => w[1]).join() === 'Top 50, worldwide,Top Songs, worldwide,Viral Hits' && world[0][0] === '/playlist/37i9dQZEVXbMDoHDwVN2tF#play',
+    `worldwide: ${world.map(w => w[1]).join(', ')}, each a Spotify playlist with best parts, that plays when it opens`);
   const genreLinks = () => page.$$eval('#sourceHead .genre-chips a', as => as.map(a => a.getAttribute('href')));
   let gl = await genreLinks();
-  check(gl.length >= 45 && gl.includes('/charts/genre/k-pop/us') && /in United States/.test(await text(page, '#sourceHead')),
+  check(gl.length >= 45 && gl.includes('/charts/genre/k-pop/us#play') && /in United States/.test(await text(page, '#sourceHead')),
     `${gl.length} genres, each today's iTunes chart in the visitor's country (here the United States)`);
   const countries = await page.$$eval('#countryPick option', os => os.length - 1);
   await page.selectOption('#countryPick', 'Canada');
-  const canada = await page.$$eval('.country-charts a', as => as.map(a => a.firstChild.textContent));
+  const canada = await page.$$eval('.country-charts a', as => as.map(a => [...a.childNodes].find(n => n.nodeType === 3).textContent));
   check(countries === 68 && canada.join() === 'Top 50, Canada,Top Songs, Canada', `${countries} countries; Canada: ${canada.join(', ')}`);
   gl = await genreLinks();
-  check(gl.every(h => h.endsWith('/ca')) && /each genre in Canada/.test(await text(page, '#sourceHead')), 'picking Canada makes the genres Canada’s');
+  check(gl.every(h => h.endsWith('/ca#play')) && /each genre in Canada/.test(await text(page, '#sourceHead')), 'picking Canada makes the genres Canada’s');
   await page.selectOption('#countryPick', 'South Korea');
   gl = await genreLinks();
-  check(gl.every(h => h.endsWith('/us')) && /no iTunes Store in South Korea/.test(await text(page, '#sourceHead')), 'a country without an iTunes Store says so, and shows the United States');
+  check(gl.every(h => h.endsWith('/us#play')) && /no iTunes Store in South Korea/.test(await text(page, '#sourceHead')), 'a country without an iTunes Store says so, and shows the United States');
   await page.selectOption('#countryPick', 'Canada');
   const own = await page.$$eval('#sourceHead h3:last-of-type + .chart-list a', as => as.map(a => a.getAttribute('href')));
-  check(own.join() === '/charts/test-chart,/charts/vtuber-singers-2026-12', `Spotiky's own charts (a bad name left out): ${own.join(', ')}`);
+  check(own.join() === '/charts/test-chart#play,/charts/vtuber-singers-2026-12#play', `Spotiky's own charts (a bad name left out): ${own.join(', ')}`);
   check(await page.$$eval('#sourceHead h3:nth-of-type(4) ~ .chart-chips a', as => as.length) >= 20 && /Last\.fm/.test(await text(page, '#sourceHead')), 'scenes to pick, credited to Last.fm');
   check(await page.isHidden('#rows') && await page.isHidden('#playBtn'), 'no list editor on the charts page');
   await shot(page, 'bestparts-charts', true);
