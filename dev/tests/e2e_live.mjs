@@ -413,7 +413,7 @@ check(await x.getAttribute('#sourceHead a[href^="/live"]', 'href') === '/live?ar
 await x.click('#sourceHead a[href^="/live"]');
 check(await says(x, '.lv-list .lv-news', 'Their 10 most played songs on Spotify') && await x.getAttribute('.uses [aria-checked="true"]', 'aria-checked') === 'true', 'where they’re already picked');
 x = await open(other, '/');
-check(await says(x, '#editorHint', 'Open a live room and your crowd sends the songs.') && await x.getAttribute('.top-live', 'href') === '/live', 'and the front page says there are live rooms');
+check(await says(x, '#editorHint', 'Your crowd picks the songs.') && await x.getAttribute('.pitch a[href="/live"]', 'href') === '/live' && await x.getAttribute('.top-live', 'href') === '/live', 'and the front page says there are live rooms');
 await x.fill('#rows .row input.song', 'https://open.spotify.com/artist/' + ARTIST);
 check(await until(x, () => document.querySelectorAll('#rows .row').length >= 10), 'an artist’s Spotify link can be pasted into a list too');
 

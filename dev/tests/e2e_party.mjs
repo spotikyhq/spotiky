@@ -409,8 +409,8 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
   check(await text(page, '#sourceHead h2') === 'Trending in Japan' && /^Nothing was counted this week here/.test(await text(page, '#sourceHead > p')) && await page.isVisible('#trendWhere'), `a place with nothing yet: "${await text(page, '#sourceHead > p')}"`);
   await page.close();
   page = await open(ctx, '/charts');
-  await page.waitForSelector('#sourceHead .chart-list a[href="/charts/trending"]', { timeout: 8000 }).catch(() => {});
-  check((await page.$$eval('#sourceHead h3', hs => hs.map(h => h.textContent))).includes('Trending on Spotiky') && !!(await page.$('#sourceHead .chart-list a[href="/charts/trending/month"]')), 'the charts page links to it once songs have played');
+  await page.waitForSelector('#sourceHead .chart-list a[href="/charts/trending#play"]', { timeout: 8000 }).catch(() => {});
+  check((await page.$$eval('#sourceHead h3', hs => hs.map(h => h.textContent))).includes('Trending on Spotiky') && !!(await page.$('#sourceHead .chart-list a[href="/charts/trending/month#play"]')), 'the charts page links to it once songs have played');
   await page.close();
 
   console.log('### A playlist longer than its link');
@@ -435,7 +435,7 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
   check(await page.getAttribute('#sourceHead a[href^="spotify:playlist:"]', 'href') === `spotify:playlist:${LONG}` && await text(page, '#sourceHead a[href^="spotify:playlist:"]') === 'Open in the Spotify app'
     && await page.getAttribute(`#sourceHead a[href="https://open.spotify.com/playlist/${LONG}"]`, 'target') === '_blank' && await page.getAttribute('.paste-all', 'placeholder') === 'Paste the songs here',
     'a link straight into this playlist in Spotify’s app, one to its web player, and a box to paste into');
-  check(!(await page.$('#sourceHead button')), 'and no send-to-computer button: this is a computer');
+  check(!(await page.$('#sourceHead button:has-text("Send this page")')), 'and no send-to-computer button: this is a computer');
   await page.waitForFunction(() => document.querySelectorAll('#rows .row.resolved').length >= 100, null, { timeout: 10000 }).catch(() => {});
   await page.fill('#rows .row:nth-child(3) .t-start', '0:42');
   await page.fill('#rows .row:nth-child(3) .t-end', '1:00');
@@ -486,12 +486,12 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
   await page.waitForSelector('#sourceHead .more-songs', { timeout: 10000 }).catch(() => {});
   said = await head(page);
   check(said.includes('Esta playlist tiene 400 canciones y su enlace trae las primeras 100.') && said.includes('Para añadir el resto: ábrela en Spotify en una computadora (la app u open.spotify.com), haz clic en una canción, pulsa Ctrl+A y luego Ctrl+C, y pégalas aquí.')
-    && /^El enlace de una playlist trae sus primeras 100 canciones\. Para más, .* Cómo copiar una playlist entera$/.test((await page.$$eval('#editorHint > p', ps => ps.map(x => x.textContent.replace(/\s+/g, ' ').trim())))[2]), 'in Spanish too, and the tip at the top');
+    && (await page.$eval('#editorHint .fine', p => p.textContent.replace(/\s+/g, ' ').trim())) === 'Inicia sesión en Spotify en este navegador para oír canciones completas. Cómo copiar una playlist entera', 'in Spanish too, and the tip at the top');
   await page.close();
   page = await open(ctx, '/');
   await page.waitForSelector('#editorHint');
-  check((await page.$$eval('#editorHint > p', ps => ps.map(x => x.textContent.replace(/\s+/g, ' ').trim())))[2] === "A playlist's link brings its first 100 songs. For more, even thousands, copy them in Spotify on a computer and paste here. How to copy a whole playlist"
-    && await page.isHidden('#copyTips'), 'the tip at the top says where copying works, with the ways to copy one tap away');
+  check((await page.$eval('#editorHint .fine', p => p.textContent.replace(/\s+/g, ' ').trim())) === 'Log into Spotify in this browser for full songs. How to copy a whole playlist'
+    && await page.isHidden('#copyTips'), 'under the front page’s lines, how to copy a whole playlist is one tap away');
   await page.click('#copyTipsBtn');
   const tips = await page.$$eval('#copyTips li', ls => ls.map(l => l.textContent.replace(/\s+/g, ' ').trim()));
   check(await page.isVisible('#copyTips') && await page.getAttribute('#copyTipsBtn', 'aria-expanded') === 'true' && tips.length === 3
@@ -505,7 +505,7 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
   console.log('### Search by name');
   page = await open(ctx, '/');
   await page.waitForSelector('#rows .row input.song');
-  check(await page.getAttribute('#rows .row input.song', 'placeholder') === 'Song name, link or code' && /^Type a song’s name, or paste its link/.test(await text(page, '#editorHint p')), 'the page says a song’s name works too');
+  check(await page.getAttribute('#rows .row input.song', 'placeholder') === 'Song name, link or code' && await text(page, '.pitch li:first-child .pitch-words > span') === 'Type its name or paste its link.', 'the page says a song’s name works too');
   const rowN = n => `#rows .row:nth-child(${n})`;
   const focusIn = n => page.evaluate(k => document.activeElement === document.querySelector(`#rows .row:nth-child(${k}) input.song`), n);
   calls.length = 0;
@@ -569,11 +569,12 @@ const loadDice = page => page.evaluate(() => { let seed = 42; Math.random = () =
   await page.waitForFunction(() => /^Reproductor listo/.test(document.getElementById('status').textContent), null, { timeout: 8000 }).catch(() => {});
   check(await text(page, '#subtitle') === 'Reproduce canciones de Spotify desde cualquier momento: una canción o una lista entera' && await page.evaluate(() => document.documentElement.lang) === 'es',
     `a Spanish browser gets the page in Spanish: "${await text(page, '#subtitle')}"`);
-  const hints = await page.$$eval('#editorHint > p', ps => ps.map(x => x.textContent.replace(/\s+/g, ' ').trim()));
-  check(/^Escribe el nombre de una canción/.test(hints[0]) && hints[1] === 'Pega una playlist o un álbum entero de Spotify y cada canción empieza en su mejor parte. O crea una con tu historial de escucha, o escucha las listas de éxitos.'
-    && /^El enlace de una playlist/.test(hints[2]) && hints[3] === '¿Das un concierto, haces streaming o montas una fiesta? Abre una sala en vivo y tu público manda las canciones.'
-    && /^Inicia sesión en Spotify/.test(hints[4]), 'what it says at the top');
-  check(await text(page, '#editorHint a[href="/charts"]') === 'listas de éxitos' && await text(page, '#editorHint button.link-btn') === 'crea una con tu historial de escucha', 'with the links still links, in their place in the sentence');
+  const hints = await page.$$eval('.pitch li', ls => ls.map(l => `${l.querySelector('b').textContent} ${l.querySelector('.pitch-words > span').textContent}`.replace(/\s+/g, ' ').trim()));
+  check(hints[0] === 'Cualquier canción, desde cualquier segundo. Escribe su nombre o pega su enlace.'
+    && hints[1] === 'Playlists enteras, cada canción desde su mejor parte. Pega una playlist o un álbum de Spotify, o usa tu historial de escucha.'
+    && hints[2] === 'Las listas de éxitos, con un toque. Cada país, cada género.' && hints[3] === 'Tu público elige las canciones. Salas en vivo para conciertos, streams y fiestas.'
+    && /^Inicia sesión en Spotify/.test(await text(page, '#editorHint .fine')), `what it says at the top: ${hints.join(' | ')}`);
+  check(await page.getAttribute('.pitch li:nth-child(3) a', 'href') === '/charts' && await text(page, '#editorHint button.link-btn') === 'tu historial de escucha', 'with the links still links, in their place in the sentence');
   check(await page.getAttribute('#rows .row input.song', 'placeholder') === 'Nombre, enlace o código de la canción' && await page.getAttribute('#rows .row .t-start', 'placeholder') === 'Inicio'
     && await text(page, '#playBtn') === 'Reproducir' && await text(page, '#status') === 'Reproductor listo: escribe el nombre de una canción o pega su enlace', `the song box, the Play button and the status line: "${await text(page, '#status')}"`);
   await page.click('#rows .row input.song');

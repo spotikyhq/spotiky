@@ -488,10 +488,12 @@
       const from = previews ? 0 : start;
       if (loaded && !loaded.used && loaded.id === id && loaded.from === from) return;
       loaded = { id, from, at: performance.now(), used: false };
+      p.cued = id;
       c.loadEntity(`spotify:track:${id}`, false, from);
     };
     // length is the song's own, in seconds, when it's known: it tells a preview from a short song
     p.play = async (id, start, end, length) => {
+      p.cued = id;
       const clip = p.clip = { id, uri: `spotify:track:${id}`, start, end, length: length || 0, armed: false, started: false, done: false, prev: null, timer: null };
       p.preview = false;
       return begin(clip);
@@ -1396,7 +1398,7 @@
         const spot = h('div');
         ear.replaceChildren(spot);
         return player(spot, {
-          onChange: p => { if (i === front) { drawNow(); if (p.preview) preview.hidden = false; } },
+          onChange: p => { if (ears[i].classList.contains('is-empty') && p.cued) drawDecks(); if (i === front) { drawNow(); if (p.preview) preview.hidden = false; } },
           onEnd: () => { if (i === front && on) over(); },
         });
       });
@@ -1664,7 +1666,10 @@
     function drawNet() { net.textContent = offline > 1 ? 'No connection. This page keeps going and catches up when it’s back.' : ''; net.hidden = offline < 2; }
     function drawDecks() {
       const here = settings.sound === 'here' && !!decks;
-      ears.forEach((ear, i) => { ear.hidden = !here; ear.className = `lv-ear ${i === front ? 'is-now' : 'is-next'}`; });
+      ears.forEach((ear, i) => {
+        ear.hidden = !here;
+        ear.className = `lv-ear ${i === front ? 'is-now' : 'is-next'}${here && !decks[i].cued ? ' is-empty' : ''}`;   // nothing in it yet: folded away
+      });
       deckBox.classList.toggle('with-ears', here);
     }
     const setArt = (box, song) => { const src = song && song.image; if (box.dataset.src !== String(src)) { box.dataset.src = String(src); box.replaceChildren(cover(song || {})); } };
@@ -1835,6 +1840,12 @@
     draw();
     warm();
     polls = setTimeout(news, POLL_MS);
+    // Opened in one tap from a list (?start=1): the first song starts by itself. A browser that wants a
+    // tap on this page first leaves it to Play it, which is right there.
+    if (query.get('start') === '1') {
+      history.replaceState(null, '', location.pathname + location.hash);
+      if (settings.sound === 'here' && !on && upNow()) playNext();
+    }
   }
 
   // ---- /live/<code>/screen: what's on, for a stage, a TV or OBS ------------------------------------------
@@ -2002,6 +2013,7 @@
   .lv-by strong { color: #fff; font-weight: 600; }
   .lv-time, .lv-len, .lv-clock { font-variant-numeric: tabular-nums; }
   .lv-ear { min-height: 80px; border-radius: 12px; overflow: hidden; background: #181818; }
+  .lv-ear.is-empty { min-height: 0; height: 0; margin: 0 !important; }
   .lv-ear iframe { display: block; }
 
   /* a box to type a song in, and what it finds */

@@ -49,9 +49,10 @@ Browser (Playwright and Chrome):
     NODE_PATH=$(npm root -g) node e2e_party.mjs ../.. [screenshot-folder]
     NODE_PATH=$(npm root -g) node e2e_live.mjs ../.. [screenshot-folder] [archivo.woff2]
     NODE_PATH=$(npm root -g) node e2e_party_mode.mjs ../.. [screenshot-folder] [archivo.woff2]
+    NODE_PATH=$(npm root -g) node e2e_quick.mjs ../.. [screenshot-folder] [archivo.woff2]
     NODE_PATH=$(npm root -g) node e2e_autostart.js ../../index.html
 
-`e2e_collection.mjs`, `e2e_profile.mjs`, `e2e_bestparts.mjs`, `e2e_party.mjs`, `e2e_live.mjs` and `e2e_party_mode.mjs` run the page
+`e2e_collection.mjs`, `e2e_profile.mjs`, `e2e_bestparts.mjs`, `e2e_party.mjs`, `e2e_live.mjs`, `e2e_party_mode.mjs` and `e2e_quick.mjs` run the page
 against the real Worker code, so they need the `worker.mjs` build above. `e2e_live.mjs` can measure the
 posters with their own typeface when it's given the file (`archivo-latin-wdth-normal.woff2` from the npm package
 `@fontsource-variable/archivo`).
@@ -323,6 +324,22 @@ same blanks and links as the English.
 - **Any scene**: Last.fm tags, for what Apple doesn't chart (nightcore, VTuber, phonk…).
 - **Trending on Spotiky**: what listeners here played most, shown once anything has been counted.
 - **From Spotiky**: charts researched by hand, below.
+
+Every chart on the charts page links to itself with `#play`, so one tap opens it and plays it (the page
+reads the `#` when it opens, as putting the list's address up drops it). At the top of a chart, and of
+a Spotify playlist, album or artist, are **Play** and **Open a live room**. That opens a room in one tap,
+with no form: the list's songs in order as the room's list (`POST /live/open` with list type `songs`),
+anyone can send a song, songs play one after another on this device, and the host's page opens with
+`?start=1`, which starts the first song by itself. Where the browser wants a tap on that page first,
+Play it is the button to press. The room's players fold away while they have nothing loaded.
+
+## The front page
+
+Five lines, each with a picture beside it, like a deck's slides: any song from any second, whole
+playlists, the charts, live rooms and Party Mode. The pictures are small SVG drawings in the room
+posters' colors, in `index.html`. The first two lines are about the box under them; the other three
+link to their pages. Over a list from somewhere (a chart, a Spotify playlist), and over a long list,
+the lines step aside so the list comes first.
 
 ### Genre and scene charts
 
