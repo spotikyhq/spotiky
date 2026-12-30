@@ -50,9 +50,11 @@ Browser (Playwright and Chrome):
     NODE_PATH=$(npm root -g) node e2e_live.mjs ../.. [screenshot-folder] [archivo.woff2]
     NODE_PATH=$(npm root -g) node e2e_party_mode.mjs ../.. [screenshot-folder] [archivo.woff2]
     NODE_PATH=$(npm root -g) node e2e_quick.mjs ../.. [screenshot-folder] [archivo.woff2]
+    NODE_PATH=$(npm root -g) node e2e_podcasts.mjs ../.. [screenshot-folder] [archivo.woff2]
+    NODE_PATH=$(npm root -g) node e2e_charts.mjs ../.. [screenshot-folder] [archivo.woff2]
     NODE_PATH=$(npm root -g) node e2e_autostart.js ../../index.html
 
-`e2e_collection.mjs`, `e2e_profile.mjs`, `e2e_bestparts.mjs`, `e2e_party.mjs`, `e2e_live.mjs`, `e2e_party_mode.mjs` and `e2e_quick.mjs` run the page
+`e2e_collection.mjs`, `e2e_profile.mjs`, `e2e_bestparts.mjs`, `e2e_party.mjs`, `e2e_live.mjs`, `e2e_party_mode.mjs`, `e2e_quick.mjs`, `e2e_podcasts.mjs` and `e2e_charts.mjs` run the page
 against the real Worker code, so they need the `worker.mjs` build above. `e2e_live.mjs` can measure the
 posters with their own typeface when it's given the file (`archivo-latin-wdth-normal.woff2` from the npm package
 `@fontsource-variable/archivo`).
@@ -191,6 +193,26 @@ rooms. In the Worker it's the "Party Mode" parts.
 The page and the guests' party words are in the site's languages (`PARTY_WORDS` in `party.js`); the host's
 new controls are in English, like the rest of the host's page.
 
+## Podcasts
+
+An episode's ID looks like a song's and is never one, so episodes go wherever songs do: links, lists,
+codes and drafts hold the bare ID. Looking an ID up says which it is (`kind: "episode"`, kept in
+`songs.kind`), and the page remembers it (`isEpisode`), which decides `spotify:episode:` or
+`spotify:track:` for the player and `/episode/ID` or `/track/ID` for the address.
+
+- **For an episode's ID, Spotify's song page answers 200** with "Page not found" in its data. `embedPage`
+  reads the page's own status and then asks for the episode's page.
+- **Chapters** (`GET /episode?id=`) are the times in the episode's description, read from the `description`
+  tag in its page's head. Its lines come run together (`(00:00) - Intro(03:04) - Sponsors`), so
+  `chaptersIn` takes the longest run of three or more rising times. A show that lists none has none:
+  the page says so. When Spotify hosts the show, the part it picked as a preview is offered too.
+- **A podcast's link** (`/show/ID`, `GET /spotify/list?type=show`) brings its newest episodes: about 12, all
+  its page lists. When that page can't be read, the newest one, from the embed page.
+- **Search** asks Spotify for `track,show,episode` in one request. If Spotify refuses that, it's asked for
+  songs alone, and podcasts aren't asked for again for a day.
+- **Without a Spotify login** an episode plays a 60-second preview (a song's is 30).
+- **Songs only:** best parts, trending, live rooms, Party Mode and the clips for Discord.
+
 ## Search by name
 
 Text typed into a song box that reads as a name, and not as a link, an ID or a code, is looked
@@ -311,16 +333,29 @@ same blanks and links as the English.
 
 ## Charts
 
-`spotiky.com/charts` has six parts, and every song in every chart starts at its best part:
+`spotiky.com/charts` puts the charts people already follow side by side for one country (or the world),
+then the genres, scenes and Spotiky's own. Every song in every chart starts at its best part.
 
-- **Worldwide** and **By country**: Spotify's own chart playlists, listed in `charts/spotify.json`.
-  Top 50 is updated daily and Top Songs weekly, for the world and 68 countries; each opens as
-  `spotiky.com/playlist/<ID>`. Viral Hits is picked by Spotify's editors. Spotify's Viral 50
-  playlists stopped updating in October 2026 and are gone, and its genre charts are only on
-  charts.spotify.com behind a login, so neither is here. The playlist IDs don't change; check them
-  now and then (an ID whose embed page says "Page not found" is gone). Each country has its code,
-  and `"itunes": false` where Apple has no iTunes Store (Iceland, Morocco, South Korea, Uruguay).
-- **By genre**: Apple's iTunes Store chart for 50 genres, in the country picked above.
+- **The real charts** (`/charts/<country>`, `/charts/world`, and `/charts/<country>/<chart>` for one of them):
+  - **Spotify** Top 50 (daily) and Top Songs (weekly): Spotify's own chart playlists, `charts/spotify.json`.
+    68 countries and the world. `"itunes": false` marks the ones with no iTunes Store.
+  - **Apple Music** Top 100 (daily), from the feed Apple publishes for websites. It has names only, so each song
+    is found on Spotify: from the names on Spotify's charts first, then ListenBrainz, then Spotify's search.
+  - **iTunes** Top 100 (daily), the same way, from its feed. When Apple turns the Worker away, the page asks.
+  - **Official charts** (weekly), `charts/official.json`: Billboard, the UK's Official Charts, ARIA, GfK, FIMI and
+    others, each from the public playlist its owner keeps on its own Spotify account. Only the owner's: Spotify is
+    full of copies. An owner can stop (Spain's, Austria's and Norway's have, so they're out): look again now and
+    then. A few songs can be missing from an owner's playlist, and the page says so.
+  - **Every chart in one**: Spotify's daily chart, Apple Music's and the country's official one together. A song
+    gets 1 / (10 + its place) from each. An average place would sink a song that one playlist lacks.
+  - **How far songs moved.** The table `charts` keeps each chart with the order it had before. A change counts as a
+    new edition after 20 hours (daily) or 5 days (weekly); sooner, it's the same one put right. The Worker's
+    `scheduled()` (every 5 minutes, `triggers` in `wrangler.jsonc`) reads the two charts most overdue: each about once a
+    day, and every few hours the ones people open. Nothing shows until there's something to compare with.
+  - Not here: Shazam (it turns automated readers away) and YouTube Music (its charts need a Google API key).
+    Spotify's Viral 50 stopped in October 2026; its genre charts are only on charts.spotify.com behind a login.
+  - `charts/spotify.json` and `charts/official.json` are copied into the Worker when it's built: build it after a change.
+- **By genre**: Apple's iTunes Store chart for 50 genres, in the country picked.
 - **Any scene**: Last.fm tags, for what Apple doesn't chart (nightcore, VTuber, phonk…).
 - **Trending on Spotiky**: what listeners here played most, shown once anything has been counted.
 - **From Spotiky**: charts researched by hand, below.

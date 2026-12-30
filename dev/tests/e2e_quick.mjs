@@ -48,7 +48,7 @@ check(await p.isVisible('#historyPanel'), 'your listening history opens from its
 const es = await open(await visitor({ phone: true, locale: 'es-ES' }), '/');
 await es.waitForSelector('.pitch');
 const esRows = await es.$$eval('.pitch li', ls => ls.map(l => l.querySelector('b').textContent + ' / ' + l.querySelector('.pitch-words > span').textContent.replace(/\s+/g, ' ').trim()));
-check(esRows[0] === 'Cualquier canción, desde cualquier segundo. / Escribe su nombre o pega su enlace.'
+check(esRows[0] === 'Cualquier canción o pódcast, desde cualquier segundo. / Escribe su nombre o pega su enlace.'
   && esRows[1] === 'Playlists enteras, cada canción desde su mejor parte. / Pega una playlist o un álbum de Spotify, o usa tu historial de escucha.'
   && /^¿2500 canciones\?/.test(esRows[4]) && await text(es, '.top-notes .fine') === 'Inicia sesión en Spotify en este navegador para oír canciones completas. Cómo copiar una playlist entera',
   `in Spanish too: ${esRows[3]}`);
@@ -56,13 +56,13 @@ const pc = await visitor({ size: { width: 1280, height: 900 } });
 await shot(await open(pc, '/'), 'front_computer');
 
 console.log('### A chart in one tap');
-p = await open(phone, '/charts');
-await p.waitForSelector('.chart-list a');
+p = await open(phone, '/charts/world');
+await p.waitForSelector('.real-charts a[href="/charts/world/spotify#play"] ol', { timeout: 30000 });
 const hrefs = await p.$$eval('.chart-list a', as => as.map(a => a.getAttribute('href')));
 check(hrefs.length >= 3 && hrefs.every(h => h.endsWith('#play')), `every chart on the charts page plays when it opens (${hrefs.length} of them)`);
 check((await p.$$eval('.chart-list .chart-go', s => s.length)) === hrefs.length, 'and each shows a play button');
 await shot(p, 'charts_phone');
-await Promise.all([p.waitForURL(`**/playlist/${TOP50}`), p.click(`.chart-list a[href="/playlist/${TOP50}#play"]`)]);
+await Promise.all([p.waitForURL('**/charts/world/spotify**'), p.click('.real-charts a[href="/charts/world/spotify#play"]')]);
 check(await until(p, () => (window.__players || []).some(x => x.playing), null, 15000), 'one tap on Top 50: it opens and plays');
 check(await playing(p) === tid(0) && !new URL(p.url()).hash, `the first song first (${await playing(p)}), and the address is the chart’s own again`);
 check(await p.isVisible('.list-actions .list-play') && await p.isVisible('.list-actions .list-room')
@@ -76,7 +76,7 @@ await Promise.all([p.waitForURL(/\/live\/[0-9a-z]{4,6}$/), p.click('.list-action
 const code = new URL(p.url()).pathname.split('/')[2];
 check(calls.filter(c => c.what === 'POST /live/open').length === before + 1, `no form: one tap opened room ${code}`);
 const opened = JSON.parse(calls.filter(c => c.what === 'POST /live/open').pop().body);
-check(opened.list.type === 'songs' && opened.list.id === TOP50 && opened.songs.length === TUNES.length && opened.songs[0] === tid(0) && opened.from === 'any',
+check(opened.list.type === 'songs' && opened.list.name === 'Spotify Top 50, worldwide' && opened.songs.length === TUNES.length && opened.songs[0] === tid(0) && opened.from === 'any',
   'with the chart’s songs in order, and anyone can send a song too');
 check(await until(p, () => (window.__players || []).some(x => x.playing), null, 15000) && !/start=1/.test(p.url()), 'the host’s page starts playing by itself');
 check(await p.evaluate(() => { const on = (window.__players || []).find(x => x.playing); return on && on.id; }) === tid(0), 'the chart’s first song');

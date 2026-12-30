@@ -31,6 +31,9 @@ fills = {
     "/*EN_BLOCK*/": json.dumps(en_block),
     # Party Mode's link preview: the letters it sets, from build_card_font.py
     "/*CARD_FONT*/": (HERE / "out/card-font.json").read_text(encoding="utf-8"),
+    # The charts Spotiky reads: Spotify's own, and the official ones
+    "/*SPOTIFY_CHARTS*/": json.dumps({k: v for k, v in json.loads((HERE.parent.parent / "charts/spotify.json").read_text(encoding="utf-8")).items() if k in ("world", "countries")}, ensure_ascii=False, separators=(",", ":")),
+    "/*OFFICIAL_CHARTS*/": json.dumps({"charts": json.loads((HERE.parent.parent / "charts/official.json").read_text(encoding="utf-8"))["charts"]}, ensure_ascii=False, separators=(",", ":")),
 }
 for key, value in fills.items():
     assert t.count(key) == 1, key

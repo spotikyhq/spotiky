@@ -308,8 +308,9 @@ const short = s => String(s).split(ID).join('ID').split(ID1).join('ID1').split(I
     bad = await page.$eval('#rows .row:last-child .info', e => e.textContent);
     check(/^Spotify doesn't show this artist/.test(bad), `and an artist link: "${bad}"`);
     await page.fill('#rows .row:last-child input.song', 'https://open.spotify.com/show/1A2GTWGtFfWp7KSQTwWOyo');
+    await wait(400);
     bad = await page.$eval('#rows .row:last-child .info', e => e.textContent);
-    check(bad === 'Songs, playlists, albums and artists work here', 'a podcast gets flagged');
+    check(/^Spotify doesn't show this/.test(bad), `and a podcast's: "${bad}"`);
     await page.close();
   }
   {

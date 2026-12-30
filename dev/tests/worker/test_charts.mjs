@@ -1,0 +1,150 @@
+// The real charts on the Worker: each read from its own source, matched, kept with how far songs moved,
+// put together as one, read round the clock, and still there when a source isn't.
+import { newEnv, one, T, worker, PAGES } from './fakes.mjs';
+import { LISTS, setList, seq, sid, world, TUNE } from './charts.mjs';
+const check = T.check.bind(T), DAY = 86400000, HOUR = 3600000;
+const RealDate = Date.now; let shift = 0; Date.now = () => RealDate() + shift;
+let waits = []; const ctx = { waitUntil(p) { waits.push(p); }, passThroughOnException() {} };
+const settle = async () => { while (waits.length) { const w = waits; waits = []; await Promise.all(w); } };
+const ask = async (path, env, ip = '1.1.1.1') => { const r = await worker.fetch(new Request('https://w.dev' + path, { headers: { 'CF-Connecting-IP': ip } }), env, ctx); return [r.status, await r.json()]; };
+const post = async (path, body, env) => { const r = await worker.fetch(new Request('https://w.dev' + path, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.1.1.1' } }), env, ctx); return [r.status, await r.json()]; };
+const env = await newEnv({ PEPPER: 'a-long-random-pepper-for-tests-0123456789abcdef' });
+const all = async (place, tries = 6) => { let r; for (let i = 0; i < tries; i++) { [, r] = await ask('/charts?place=' + place, env); await settle(); if (!r.charts.some(c => c.loading)) break; } return r; };
+const by = (r, slug) => r.charts.find(c => c.slug === slug);
+
+setList(LISTS.caTop, 'Top 50 - Canada', seq(1, 50));
+setList(LISTS.caWeek, 'Top Songs - Canada', [3, 1, 2, ...seq(4, 47)]);
+world.apple.ca = [2, 1, 900, ...seq(3, 40), 901];
+world.itunes.ca = [7, 8, 9, ...seq(20, 30)];
+
+console.log('### A country’s charts');
+let [st, r] = await ask('/charts?place=ca', env);
+check(st === 200 && r.name === 'Canada' && r.charts.map(c => c.name).join('|') === 'Every chart in one|Spotify Top 50|Apple Music Top 100|Spotify Top Songs|iTunes Top 100' && r.charts.every(c => c.loading),
+  `named at once, read after the answer: ${r.charts.map(c => c.name).join(', ')}`);
+await settle();
+r = await all('ca');
+check(!r.charts.some(c => c.loading), 'then all of them are there');
+check(by(r, 'apple').top.map(s => s.title).join('|') === 'Song 2|Song 1|Only on Apple 900' && by(r, 'apple').top[2].id === null, 'the top three as the chart has them, even a song that isn’t on Spotify');
+check(/\/image\//.test(by(r, 'spotify').cover) && by(r, 'spotify').every === 'day' && by(r, 'spotify-week').every === 'week', 'with the cover of number one');
+check(!r.charts.some(c => c.top.some(s => 'move' in s)) && by(r, 'spotify').since === null, 'the first day nothing says how far it moved');
+[st, r] = await ask('/charts?place=us', env);
+check(r.charts.map(c => c.slug).join() === 'all,spotify,apple,billboard,spotify-week,itunes' && by(r, 'all').of.map(x => x.by).join() === 'Spotify,Apple Music,Billboard', 'the United States has Billboard’s too');
+await settle();
+[st, r] = await ask('/charts?place=world', env);
+check(r.charts.map(c => c.slug).join() === 'all,spotify,global-40,spotify-week', 'the world has no Apple or iTunes chart');
+await settle();
+[st, r] = await ask('/charts?place=kr', env);
+check(!r.charts.some(c => c.slug === 'itunes') && r.charts.some(c => c.slug === 'apple'), 'South Korea has Apple Music but no iTunes Store');
+await settle();
+[st] = await ask('/charts?place=zz', env);
+check(st === 400, 'nowhere: 400');
+
+console.log('### A whole chart');
+world.calls.length = 0;
+[st, r] = await ask('/chart?place=ca&chart=apple', env);
+check(st === 200 && r.total === 44 && r.items.length === 42 && r.items[2].rank === 4 && r.missing.map(m => m.rank).join() === '3,44', `Apple Music: ${r.items.length} of ${r.total} on Spotify, keeping the chart’s own numbers`);
+check(r.items[0].id === sid(2) && world.calls.length === 0, 'found from the names on Spotify’s own chart, and kept: nothing asked again');
+[st, r] = await ask('/chart?place=ca&chart=all', env);
+check(r.items.slice(0, 3).map(s => s.title).join('|') === 'Song 1|Song 2|Song 3' && JSON.stringify(r.items[0].on) === '{"spotify":1,"apple":2}', `every chart in one: ${r.items.slice(0, 3).map(s => `${s.title} (${JSON.stringify(s.on)})`).join(', ')}`);
+check(r.total === 50 && r.charts.length === 5, 'its 50 biggest, and the country’s other charts to go on to');
+[st, r] = await ask('/chart?place=ca&chart=billboard', env);
+check(st === 404, 'a chart Canada doesn’t have: 404');
+
+console.log('### An official chart');
+setList(LISTS.hot100, 'Billboard Hot 100', [30, ...seq(100, 39), ...seq(1, 28), ...seq(140, 30)]);
+setList(LISTS.usTop, 'Top 50 - USA', [50, ...seq(1, 49)]);
+world.apple.us = [50, ...seq(5, 40)];
+setList(LISTS.gfk, 'Top 100 Offizielle Deutsche Single-Charts vom 25.12.2026', seq(1, 99));
+shift = 11 * 60000;   // past the wait after a read that failed (these lists weren't there yet)
+await ask('/chart?place=us&chart=billboard', env, '2.2.2.2');
+[st, r] = await ask('/chart?place=us&chart=billboard', env);
+check(st === 200 && r.official && r.by === 'Billboard' && r.size === 100 && r.total === 98 && r.items[0].title === 'Song 30', 'Billboard’s, from its own playlist, which says when it lacks a few');
+[st, r] = await ask('/chart?place=de&chart=offizielle', env);
+check(r.edition === '25.12.2026', `Germany’s says which week it is: ${r.edition}`);
+[st, r] = await ask('/chart?place=us&chart=all', env);
+check(r.items[0].title === 'Song 50' && !r.items[0].on.billboard, `first on Spotify and Apple Music stays first, though Billboard’s playlist lacks it: ${JSON.stringify(r.items[0].on)}`);
+
+console.log('### How far songs moved');
+shift = 5 * HOUR;
+setList(LISTS.caTop, 'Top 50 - Canada', [2, 1, ...seq(3, 48)]);
+await ask('/chart?place=ca&chart=spotify', env); await settle();
+[st, r] = await ask('/chart?place=ca&chart=spotify', env);
+check(r.items[0].title === 'Song 2' && !('move' in r.items[0]), 'a change the same day is the same day’s chart, put right');
+shift = DAY + 6 * HOUR;
+setList(LISTS.caTop, 'Top 50 - Canada', [1, 5, 2, 3, 4, 60, ...seq(6, 44)]);
+await ask('/chart?place=ca&chart=spotify', env); await settle();
+[st, r] = await ask('/chart?place=ca&chart=spotify', env);
+const moves = () => r.items.slice(0, 7).map(s => `${s.title.slice(5)}:${s.move}`).join(' ');
+check(moves() === '1:1 5:3 2:-2 3:-1 4:-1 60:new 6:-1' && r.since > 0, `the next day each says how far: ${moves()}`);
+shift += 3 * HOUR + 60000;
+await ask('/chart?place=ca&chart=spotify', env); await settle();
+[st, r] = await ask('/chart?place=ca&chart=spotify', env);
+check(moves() === '1:1 5:3 2:-2 3:-1 4:-1 60:new 6:-1', 'and still does when it’s read again unchanged');
+shift += DAY;
+setList(LISTS.caTop, 'Top 50 - Canada', [1, 50, 5, 2, 3, 4, 60, ...seq(6, 43)]);
+await ask('/chart?place=ca&chart=spotify', env); await settle();
+[st, r] = await ask('/chart?place=ca&chart=spotify', env);
+check(r.items[1].move === 'back' && r.items[6].move === -1 && r.items[0].move === 0, 'a song it had before is back, not new');
+[st, r] = await ask('/charts?place=ca', env); await settle();
+check(by(r, 'spotify').top[1].move === 'back', 'the charts page shows it too');
+[st, r] = await ask('/chart?place=ca&chart=all', env);
+check(r.items.some(s => 'move' in s), 'so does every chart in one');
+
+console.log('### A source that doesn’t answer');
+world.down.add('apple'); world.down.add(LISTS.caTop);
+shift += DAY;
+[st, r] = await ask('/chart?place=ca&chart=apple', env); await settle();
+check(st === 200 && r.items.length === 42, 'the chart as last read is still there');
+const tried = world.calls.filter(c => c === 'apple:ca').length;
+await ask('/chart?place=ca&chart=apple', env); await settle();
+check(world.calls.filter(c => c === 'apple:ca').length === tried, 'and it isn’t asked again right away');
+[st, r] = await ask('/chart?place=fr&chart=apple', env);
+check(st === 503 && /Apple Music isn't answering/.test(r.error), `never read: “${r.error}”`);
+[st, r] = await ask('/charts?place=fr', env); await settle();
+check(by(r, 'apple').down && !by(r, 'apple').loading, 'the charts page leaves it out for now');
+world.down.add('itunes');
+[st, r] = await ask('/chart?place=fr&chart=itunes', env);
+check(st === 503 && r.ask === 'apple' && r.feed === 'https://itunes.apple.com/fr/rss/topsongs/limit=100/json', 'iTunes’s is the visitor’s browser’s to read then');
+[st, r] = await post('/genre', { genre: 'all', country: 'fr', songs: seq(1, 5).map(n => ({ title: TUNE(n)[0], artist: TUNE(n)[1] })) }, env);
+check(st === 200 && r.items.length === 5 && r.items[0].id === sid(1), 'and matched here');
+setList(LISTS.caWeek, 'Top Songs - Canada', [1, 2]);
+shift += 7 * DAY; world.down.clear();
+await ask('/chart?place=ca&chart=spotify-week', env); await settle();
+check(JSON.parse(one(env, "SELECT items FROM charts WHERE key = 'ca:spotify-week'").items).length === 50, 'a chart that comes back nearly empty doesn’t replace a whole one');
+
+console.log('### Round the clock');
+const cron = async () => { world.calls.length = 0; await worker.scheduled({}, fresh, ctx); await settle(); return env2keys(); };
+const fresh = await newEnv({ PEPPER: 'a-long-random-pepper-for-tests-0123456789abcdef' });
+const env2keys = () => fresh.DB.sql.prepare('SELECT key FROM charts ORDER BY key').all().map(x => x.key);
+fresh.DB.sql.exec('DROP TABLE charts');
+await cron();
+check(world.calls.filter(c => c.startsWith('list:')).length === 2, 'each run reads two charts, making the table the first time');
+for (let i = 0; i < 12; i++) await cron();
+check(world.calls.some(c => !c.startsWith('match')) && env2keys().some(k => k.startsWith('us:')) && env2keys().includes('us:all'), `the big countries first: ${[...new Set(env2keys().map(k => k.split(':')[0]))].join(', ')}`);
+const total = fresh.DB.sql.prepare('SELECT COUNT(*) AS n FROM charts').get().n;
+shift += 5 * HOUR;
+fresh.DB.sql.exec(`UPDATE charts SET checked = ${Date.now()}, tried = ${Date.now()} WHERE items IS NOT NULL`);
+fresh.DB.sql.exec(`INSERT OR IGNORE INTO charts (key, items, began, changed, checked, tried) SELECT 'done:' || key, items, began, changed, checked, tried FROM charts`);
+// everything read an hour ago but one chart somebody opened, read five hours ago
+const everyKey = new Set();
+for (let i = 0; i < 150; i++) { await cron(); if (!world.calls.length) break; }
+fresh.DB.sql.exec(`UPDATE charts SET checked = ${Date.now()}, tried = ${Date.now()}, pending = 0, items = COALESCE(items, '[]')`);
+await cron();
+check(world.calls.length === 0, `with every chart read today, a run does nothing (${fresh.DB.sql.prepare("SELECT COUNT(*) AS n FROM charts WHERE key NOT LIKE 'done:%'").get().n} charts)`);
+fresh.DB.sql.exec(`UPDATE charts SET checked = ${Date.now() - 5 * HOUR}, tried = ${Date.now() - 5 * HOUR}`);
+fresh.DB.sql.exec(`UPDATE charts SET asked = ${Date.now()} WHERE key = 'us:spotify'`);
+await cron();
+check(world.calls.filter(c => !c.startsWith('match')).join() === 'list:' + LISTS.usTop, 'a chart people open is read again after a few hours, the rest once a day');
+
+console.log('### Page previews');
+const page = async path => { const res = await worker.fetch(new Request('https://spotiky.com' + path, { headers: { 'User-Agent': 'Discordbot/2.0' } }), env, ctx); return [res.status, await res.text()]; };
+const siteBefore = globalThis.fetch;
+globalThis.fetch = async (i, n) => (String(i instanceof Request ? i.url : i).startsWith('https://spotiky.com/') ? new Response('<!DOCTYPE html><html><head><title>Spotiky</title></head><body>app</body></html>', { status: 404, headers: { 'Content-Type': 'text/html' } }) : siteBefore(i, n));
+const meta = (h, k) => (h.match(new RegExp(`<meta (?:property|name)="${k}" content="([^"]*)"`)) || [])[1];
+let [ps, h] = await page('/charts/ca/apple');
+check(ps === 200 && meta(h, 'og:title') === 'Apple Music Top 100, Canada' && /^1\. Song 2 – Artist 2/.test(meta(h, 'og:description')), `${meta(h, 'og:title')}: ${String(meta(h, 'og:description')).replace(/\s+/g, ' ')}`);
+[ps, h] = await page('/charts/ca');
+check(ps === 200 && meta(h, 'og:title') === 'The charts in Canada', meta(h, 'og:title'));
+[ps, h] = await page('/charts/ca/nothing');
+check(ps === 404, 'a chart there isn’t: 404');
+T.done();

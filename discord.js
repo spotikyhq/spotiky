@@ -46,6 +46,7 @@ const clipWords = (s, e) => (e > s ? `Clip ${formatTime(s)}–${formatTime(e)}` 
 function discordRow() {
   const row = document.createElement("div");
   row.className = "discord-row";
+  if (share && share.target && typeof isEpisode === "function" && isEpisode(share.target.id)) return row;   // clips to send are of songs
   if (share && share.target && share.target.type === "track") clipMeta(share.target.id);   // warm it
 
   const copy = document.createElement("button");

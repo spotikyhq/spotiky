@@ -36,6 +36,12 @@
 //   GET  /live/room?code=k7m2&rev=12   the room, or { same: true } when nothing changed since rev 12
 //   POST /live/send           { code, me, track, start, end, picked, name }: someone asks for a song, at the part they want
 //   POST /live/host           { code, key, do, … }: the host plays, keeps, pins or removes songs, and runs the room
+// Real charts: spotiky.com/charts/<country> (see "Real charts"). scheduled() keeps them up to date
+//   GET  /charts?place=ca                      a country's charts (or world's), with the top of each
+//   GET  /chart?place=ca&chart=apple           a whole chart, each song with how far it moved
+// Podcasts: an episode's ID works wherever a song's does (see "Podcasts")
+//   GET  /episode?id=ID                        its chapters, and the part Spotify plays as its highlight
+//   GET  /spotify/list?type=show&id=ID         a podcast's newest episodes
 // Party Mode: spotiky.com/party, a short mix of a long playlist's best parts (see "Party Mode")
 //   GET  /spotify/playlist?id=ID               a whole public playlist by way of Spotify's Web API: { name, total, snapshot, pages }
 //   GET  /spotify/playlist/page?id=&snapshot=&page=   its songs, 100 a page
@@ -747,6 +753,9 @@ const ROUTES = {
   "POST /claim": claim,
   "GET /hook": getHook,
   "GET /spotify/list": spotifyList,
+  "GET /charts": getCharts,
+  "GET /chart": getChart,
+  "GET /episode": getEpisode,
   "GET /spotify/playlist": apiPlaylist,
   "GET /spotify/playlist/page": apiPlaylistPage,
   "GET /spotify/tracks": apiTracks,
@@ -820,6 +829,9 @@ export default {
       }
       return serverError(err);
     }
+  },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(keepCharts(env).catch(err => console.log(`charts: ${err}`)));
   },
 };
 
@@ -927,6 +939,12 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS list_pages_by_at ON list_pages (at)`,
   // How a check of something Spotiky depends on went (name "api": GET /spotify/health)
   `CREATE TABLE IF NOT EXISTS checks (name TEXT PRIMARY KEY, ok INTEGER NOT NULL, why TEXT, at INTEGER NOT NULL, until INTEGER NOT NULL)`,
+  // A podcast episode's chapters, from its description, and Spotify's highlight (GET /episode)
+  `CREATE TABLE IF NOT EXISTS episodes (id TEXT PRIMARY KEY, chapters TEXT NOT NULL, high_start INTEGER, high_end INTEGER, checked INTEGER NOT NULL)`,
+  // The real charts (GET /charts), as last read: "items" its songs, "base" the order it had before this edition
+  // ("began"), "seen" every song it has had
+  `CREATE TABLE IF NOT EXISTS charts (key TEXT PRIMARY KEY, items TEXT, base TEXT, base_at INTEGER, seen TEXT, began INTEGER, changed INTEGER,
+     checked INTEGER, tried INTEGER NOT NULL, asked INTEGER, pending INTEGER, edition TEXT, cover TEXT)`,
   // An artist's ten most played songs on Spotify (GET /spotify/hits)
   `CREATE TABLE IF NOT EXISTS artist_tops (artist TEXT PRIMARY KEY, tracks TEXT NOT NULL, at INTEGER NOT NULL)`,
 ];
@@ -938,6 +956,7 @@ const COLUMNS = [
   ["spotify_links", "via", "TEXT NOT NULL DEFAULT 'signin'"],   // 'signin' (has tokens) or 'playlist' (proved with a code)
   ["songs", "explicit", "INTEGER"],    // 1 when Spotify marks the song explicit, 0 when not, NULL when it hasn't said
   ["songs", "artist_id", "TEXT"],      // the first artist's Spotify ID
+  ["songs", "kind", "TEXT"],           // 'episode' for a podcast episode, NULL for a song
 ];
 
 async function upgradeDB(db) {
@@ -2779,6 +2798,7 @@ async function getHook({ url, request, env }) {
   }
   const facts = await trackFacts(id);
   if (!facts) return json({ error: "Spotify doesn't know this song" }, 404);
+  if (facts.episode) return json({ error: "Best parts are for songs. A podcast episode has chapters (GET /episode)", episode: true }, 404);
   let found;
   try {
     found = await lyricsHook(facts, env);
@@ -2831,6 +2851,7 @@ function guessHook(duration) {
 // What LRCLIB needs to find a song: its title, first artist and length in seconds
 async function trackFacts(id) {
   const [title, html] = await Promise.all([oembedTitle(id), embedPage(id)]);
+  if (episodeIn(html)) return { episode: true };
   const name = title || (html && titleIn(html));
   if (!name) return null;
   const artist = html ? firstArtist(html) : null;
@@ -3109,15 +3130,16 @@ async function voteClips(db, list, items, who, auto) {
 // the page can say what's missing.
 const LIST_TYPES = new Set(["playlist", "album", "artist"]);
 async function spotifyList({ url, request, env }) {
-  const asked = url.searchParams.get("type"), type = LIST_TYPES.has(asked) ? asked : "playlist";
+  const asked = url.searchParams.get("type"), type = LIST_TYPES.has(asked) || asked === "show" ? asked : "playlist";
   const id = String(url.searchParams.get("id") || "");
   if (!ID_RE.test(id)) return json({ error: `That isn't a Spotify ${type}` }, 400);
   if (env.DB && !(await allow(env.DB, "list:" + (await ipKey(request, env)), 120, HOUR))) {
     return json({ error: "Too many playlists opened from here. Try again in a while." }, 429);
   }
+  if (type === "show") return showList(id, env);
   const entity = await embedEntity(type, id);
   if (!entity) return json({ error: noList(type) }, 404);
-  const reply = spotifyListReply(type, id, entity);
+  const reply = spotifyListReply(type, id, entity, true);
   if (type === "playlist" && entity.trackList.length >= 100) {
     const total = await playlistTotal(id);
     if (total > reply.tracks.length) reply.total = total;
@@ -3129,22 +3151,25 @@ async function spotifyList({ url, request, env }) {
 // is read (about 30 KB of a 500 KB page). Spotify sends that page with its tags to a plain browser
 // name like UA; a full Chrome one gets a lighter page without them.
 async function playlistTotal(id) {
+  const m = await headOf(`https://open.spotify.com/playlist/${id}`, /<meta name="music:song_count" content="(\d{1,6})"/);
+  return m ? Number(m[1]) : null;
+}
+// A tag in the head of one of Spotify's pages, as a match, or null. Reading stops at the tag.
+async function headOf(url, tag) {
   let reader = null;
   try {
-    const res = await fetch(`https://open.spotify.com/playlist/${id}`, { headers: { "User-Agent": UA } });
+    const res = await fetch(url, { headers: { "User-Agent": UA } });
     if (!res.ok || !res.body) return null;
     reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let text = "", read = 0;
-    while (read < 300000) {
+    let text = "";
+    while (text.length < 300000) {
       const { done, value } = await reader.read();
       if (done) break;
-      read += value.length;
       text += decoder.decode(value, { stream: true });
-      const m = text.match(/<meta name="music:song_count" content="(\d{1,6})"/);
-      if (m) return Number(m[1]);
+      const m = text.match(tag);
+      if (m) return m;
       if (text.includes("</head>")) return null;
-      text = text.slice(-400);   // a tag split between two pieces is still found
     }
     return null;
   } catch (err) {
@@ -3176,13 +3201,15 @@ async function embedEntity(type, id) {
   }
 }
 
-function spotifyListReply(type, id, e) {
+// Songs, and with episodes true a playlist's podcast episodes too (rooms and Party Mode take songs only)
+function spotifyListReply(type, id, e, episodes = false) {
   const tracks = [];
   for (const t of e.trackList) {
-    const m = String((t && t.uri) || "").match(/^spotify:track:([A-Za-z0-9]{22})$/);
-    if (!m || tracks.some(x => x.id === m[1])) continue;
+    const m = String((t && t.uri) || "").match(/^spotify:(track|episode):([A-Za-z0-9]{22})$/);
+    if (!m || (m[1] === "episode" && !episodes) || tracks.some(x => x.id === m[2])) continue;
     tracks.push({
-      id: m[1],
+      id: m[2],
+      ...(m[1] === "episode" ? { kind: "episode" } : {}),
       title: String(t.title || "").slice(0, 200),
       artist: String(t.subtitle || "").slice(0, 200),
       duration: Math.round((Number(t.duration) || 0) / 1000) || null,
@@ -3271,7 +3298,7 @@ async function genreChart({ url, request, env }) {
 // as the chart for others: what a browser sends can't be trusted to be Apple's.
 async function genreFromBrowser({ body, request, env }) {
   if (!env.DB) return notSetUp();
-  const genre = itunesGenre(String((body && body.genre) || "").toLowerCase());
+  const slug = String((body && body.genre) || "").toLowerCase(), genre = slug === "all" ? ["all", "iTunes"] : itunesGenre(slug);   // all: the chart of every genre
   const country = String((body && body.country) || "").toLowerCase();
   if (!genre) return json({ error: "Spotiky has no chart for that genre" }, 400);
   if (!COUNTRY_RE.test(country)) return json({ error: "That isn't a country code" }, 400);
@@ -3389,6 +3416,240 @@ function chartFrom(name, songs, ids, extra) {
   return { name, items, extra: { ...extra, missing: missing.slice(0, 100), total: songs.length } };
 }
 
+// ---- Real charts ---------------------------------------------------------------------------------
+// spotiky.com/charts/<country> and /charts/<country>/<chart>: the charts people already follow, side
+// by side for a country (or "world"), each playable:
+// - spotify, spotify-week: Spotify's own chart playlists (charts/spotify.json), read from their embed pages
+// - apple: Apple Music's 100 most played songs, from the feed Apple publishes for websites
+//   (rss.marketingtools.apple.com). Names only: matchSongs() finds them on Spotify
+// - itunes: the iTunes Store's bestsellers, from its feed
+// - Billboard, Official Charts, ARIA and so on: from the public playlist each owner keeps on its own
+//   Spotify account (charts/official.json)
+// - all: Spotify's daily chart, Apple Music's and the country's official one as one list
+// A row in the table charts is a chart as last read, songs that aren't on Spotify included, with the
+// order it had before ("base") so each song can say how far it moved. scheduled() reads them round the
+// clock, as moves need yesterday's chart; charts people open are read more often.
+const SPOTIFY_CHARTS = {"world":{"top50":"37i9dQZEVXbMDoHDwVN2tF","weekly":"37i9dQZEVXbNG2KDcFcKOF","viral":"37i9dQZF1DX2L0iB23Enbq"},"countries":[{"name":"Argentina","code":"ar","top50":"37i9dQZEVXbMMy2roB9myp","weekly":"37i9dQZEVXbKPTKrnFPD0G"},{"name":"Australia","code":"au","top50":"37i9dQZEVXbJPcfkRz0wJ0","weekly":"37i9dQZEVXbK4fwx2r07XW"},{"name":"Austria","code":"at","top50":"37i9dQZEVXbKNHh6NIXu36","weekly":"37i9dQZEVXbM1EaZ0igDlz"},{"name":"Belarus","code":"by","top50":"37i9dQZEVXbIYfjSLbWr4V","weekly":"37i9dQZEVXbLRLeF2cVSaP"},{"name":"Belgium","code":"be","top50":"37i9dQZEVXbJNSeeHswcKB","weekly":"37i9dQZEVXbND4ZYa46PaA"},{"name":"Bolivia","code":"bo","top50":"37i9dQZEVXbJqfMFK4d691","weekly":"37i9dQZEVXbJgjCMawPquO"},{"name":"Brazil","code":"br","top50":"37i9dQZEVXbMXbN3EUUhlg","weekly":"37i9dQZEVXbKzoK95AbRy9"},{"name":"Bulgaria","code":"bg","top50":"37i9dQZEVXbNfM2w2mq1B8","weekly":"37i9dQZEVXbJQbYjwxrhPm"},{"name":"Canada","code":"ca","top50":"37i9dQZEVXbKj23U1GF4IR","weekly":"37i9dQZEVXbMda2apknTqH"},{"name":"Chile","code":"cl","top50":"37i9dQZEVXbL0GavIqMTeb","weekly":"37i9dQZEVXbLJ0paT1JkgZ"},{"name":"Colombia","code":"co","top50":"37i9dQZEVXbOa2lmxNORXQ","weekly":"37i9dQZEVXbL1Fl8vdBUba"},{"name":"Costa Rica","code":"cr","top50":"37i9dQZEVXbMZAjGMynsQX"},{"name":"Czech Republic","code":"cz","top50":"37i9dQZEVXbIP3c3fqVrJY"},{"name":"Denmark","code":"dk","top50":"37i9dQZEVXbL3J0k32lWnN"},{"name":"Dominican Republic","code":"do","top50":"37i9dQZEVXbKAbrMR8uuf7"},{"name":"Ecuador","code":"ec","top50":"37i9dQZEVXbJlM6nvL1nD1"},{"name":"Egypt","code":"eg","top50":"37i9dQZEVXbLn7RQmT5Xv2"},{"name":"El Salvador","code":"sv","top50":"37i9dQZEVXbLxoIml4MYkT"},{"name":"Estonia","code":"ee","top50":"37i9dQZEVXbLesry2Qw2xS"},{"name":"Finland","code":"fi","top50":"37i9dQZEVXbMxcczTSoGwZ"},{"name":"France","code":"fr","top50":"37i9dQZEVXbIPWwFssbupI"},{"name":"Germany","code":"de","top50":"37i9dQZEVXbJiZcmkrIHGU"},{"name":"Greece","code":"gr","top50":"37i9dQZEVXbJqdarpmTJDL"},{"name":"Guatemala","code":"gt","top50":"37i9dQZEVXbLy5tBFyQvd4"},{"name":"Honduras","code":"hn","top50":"37i9dQZEVXbJp9wcIM9Eo5"},{"name":"Hong Kong","code":"hk","top50":"37i9dQZEVXbLwpL8TjsxOG"},{"name":"Hungary","code":"hu","top50":"37i9dQZEVXbNHwMxAkvmF8"},{"name":"Iceland","code":"is","top50":"37i9dQZEVXbKMzVsSGQ49S","itunes":false},{"name":"India","code":"in","top50":"37i9dQZEVXbLZ52XmnySJg"},{"name":"Indonesia","code":"id","top50":"37i9dQZEVXbObFQZ3JLcXt"},{"name":"Ireland","code":"ie","top50":"37i9dQZEVXbKM896FDX8L1"},{"name":"Israel","code":"il","top50":"37i9dQZEVXbJ6IpvItkve3"},{"name":"Italy","code":"it","top50":"37i9dQZEVXbIQnj7RRhdSX"},{"name":"Japan","code":"jp","top50":"37i9dQZEVXbKXQ4mDTEBXq"},{"name":"Latvia","code":"lv","top50":"37i9dQZEVXbJWuzDrTxbKS"},{"name":"Lithuania","code":"lt","top50":"37i9dQZEVXbMx56Rdq5lwc"},{"name":"Luxembourg","code":"lu","top50":"37i9dQZEVXbKGcyg6TFGx6"},{"name":"Malaysia","code":"my","top50":"37i9dQZEVXbJlfUljuZExa"},{"name":"Mexico","code":"mx","top50":"37i9dQZEVXbO3qyFxbkOE1"},{"name":"Morocco","code":"ma","top50":"37i9dQZEVXbJU9eQpX8gPT","itunes":false},{"name":"Netherlands","code":"nl","top50":"37i9dQZEVXbKCF6dqVpDkS","weekly":"37i9dQZEVXbK4BFAukDzj3"},{"name":"New Zealand","code":"nz","top50":"37i9dQZEVXbM8SIrkERIYl"},{"name":"Nicaragua","code":"ni","top50":"37i9dQZEVXbISk8kxnzfCq"},{"name":"Norway","code":"no","top50":"37i9dQZEVXbJvfa0Yxg7E7"},{"name":"Panama","code":"pa","top50":"37i9dQZEVXbKypXHVwk1f0"},{"name":"Paraguay","code":"py","top50":"37i9dQZEVXbNOUPGj7tW6T"},{"name":"Peru","code":"pe","top50":"37i9dQZEVXbJfdy5b0KP7W"},{"name":"Philippines","code":"ph","top50":"37i9dQZEVXbNBz9cRCSFkY"},{"name":"Poland","code":"pl","top50":"37i9dQZEVXbN6itCcaL3Tt"},{"name":"Portugal","code":"pt","top50":"37i9dQZEVXbKyJS56d1pgi"},{"name":"Romania","code":"ro","top50":"37i9dQZEVXbNZbJ6TZelCq"},{"name":"Saudi Arabia","code":"sa","top50":"37i9dQZEVXbLrQBcXqUtaC"},{"name":"Singapore","code":"sg","top50":"37i9dQZEVXbK4gjvS1FjPY"},{"name":"Slovakia","code":"sk","top50":"37i9dQZEVXbKIVTPX9a2Sb"},{"name":"South Africa","code":"za","top50":"37i9dQZEVXbMH2jvi6jvjk"},{"name":"South Korea","code":"kr","top50":"37i9dQZEVXbNxXF4SkHj9F","itunes":false},{"name":"Spain","code":"es","top50":"37i9dQZEVXbNFJfN1Vw8d9"},{"name":"Sweden","code":"se","top50":"37i9dQZEVXbLoATJ81JYXz"},{"name":"Switzerland","code":"ch","top50":"37i9dQZEVXbJiyhoAPEfMK"},{"name":"Taiwan","code":"tw","top50":"37i9dQZEVXbMnZEatlMSiu","weekly":"37i9dQZEVXbMVY2FDHm6NN"},{"name":"Thailand","code":"th","top50":"37i9dQZEVXbMnz8KIWsvf9"},{"name":"Turkey","code":"tr","top50":"37i9dQZEVXbIVYVBNw9D5K"},{"name":"Ukraine","code":"ua","top50":"37i9dQZEVXbKkidEfWYRuD"},{"name":"United Arab Emirates","code":"ae","top50":"37i9dQZEVXbM4UZuIrvHvA"},{"name":"United Kingdom","code":"gb","top50":"37i9dQZEVXbLnolsZ8PSNw","weekly":"37i9dQZEVXbMwmF30ppw50"},{"name":"United States","code":"us","top50":"37i9dQZEVXbLRQDuF5jeBp","weekly":"37i9dQZEVXbLp5XoPON0wI"},{"name":"Uruguay","code":"uy","top50":"37i9dQZEVXbMJJi3wgRbAy","itunes":false},{"name":"Vietnam","code":"vn","top50":"37i9dQZEVXbLdGSmz6xilI"}]};
+const OFFICIAL_CHARTS = {"charts":[{"place":"world","slug":"global-40","name":"Global Top 40","by":"Nederlandse Top 40","id":"2cy7vrSgvIj4TvkZfLTqbC","size":40,"link":"https://www.globaltop40.com"},{"place":"us","slug":"billboard","name":"Billboard Hot 100","by":"Billboard","id":"6UeSakyzhiEt4NB3UAd6NQ","size":100,"link":"https://www.billboard.com/charts/hot-100/"},{"place":"gb","slug":"official","name":"Official Singles Top 40","by":"Official Charts","id":"4OIVU71yO7SzyGrh0ils2i","size":40,"link":"https://www.officialcharts.com/charts/singles-chart/"},{"place":"gb","slug":"trending","name":"Official Trending Chart","by":"Official Charts","id":"3QSmfNR2XtpoADu0QPGVJK","size":20,"link":"https://www.officialcharts.com/charts/"},{"place":"au","slug":"aria","name":"ARIA Top 50","by":"ARIA","id":"4n9NnNVXLv1OVEjNb0p2jM","size":50,"link":"https://www.aria.com.au/charts/singles-chart"},{"place":"be","slug":"ultratop","name":"Ultratop 50 Flanders","by":"Ultratop","id":"0dtfWpzj3tg2bA2a10USa0","size":50,"link":"https://www.ultratop.be/"},{"place":"be","slug":"ultratop-wallonia","name":"Ultratop 50 Wallonia","by":"Ultratop","id":"6RVlQPuthIot2cvka6Uez8","size":50,"link":"https://www.ultratop.be/"},{"place":"br","slug":"billboard","name":"Billboard Brasil Hot 100","by":"Billboard Brasil","id":"0x0jotqIY7ltgpekBWnKhD","size":100,"link":"https://billboard.com.br/"},{"place":"de","slug":"offizielle","name":"Offizielle Deutsche Charts","by":"GfK Entertainment","id":"0HFjjN19YWx5Snx38K5I2v","size":100,"link":"https://www.offiziellecharts.de/charts/single"},{"place":"it","slug":"fimi","name":"FIMI Top 20","by":"FIMI","id":"5fOju3XWzjqiPfkEzSTVtA","size":20,"link":"https://www.fimi.it/"},{"place":"jp","slug":"billboard","name":"Billboard Japan Hot 100","by":"Billboard Japan","id":"54WBnoUJ9oAFo5OCes3SVg","size":100,"link":"https://www.billboard-japan.com/charts/detail?a=hot100"},{"place":"nl","slug":"top-40","name":"Nederlandse Top 40","by":"Nederlandse Top 40","id":"5lH9NjOeJvctAO92ZrKQNB","size":40,"link":"https://www.top40.nl/"},{"place":"nz","slug":"official","name":"Official Top 40 Singles","by":"Official Aotearoa Music Charts","id":"3lBqBc4gEUcWpsfM5Ke8aF","size":40,"link":"https://aotearoamusiccharts.co.nz/"},{"place":"se","slug":"sverigetopplistan","name":"Sverigetopplistan","by":"Sverigetopplistan","id":"24D3gYFymGpgq8sjdKwa0I","size":100,"link":"https://www.sverigetopplistan.se/"},{"place":"ch","slug":"hitparade","name":"Schweizer Hitparade","by":"GfK Entertainment","id":"7H3cvnmGq6Ut1brPKbFpDq","size":100,"link":"https://hitparade.ch/"}]};
+const APPLE_FEED = place => `https://rss.marketingtools.apple.com/api/v2/${place}/music/most-played/100/songs.json`;
+const ITUNES_ALL = place => `https://itunes.apple.com/${place}/rss/topsongs/limit=100/json`;
+const CHART_PLACES = new Map([["world", "Worldwide"], ...SPOTIFY_CHARTS.countries.map(c => [c.code, c.name])]);
+const CHART_SEARCHES = 28;                                   // Spotify searches one read may make
+const CHART_FRESH = { day: 3 * HOUR, week: 6 * HOUR };       // read again, when someone opens it
+const CHART_ROUND = { day: 20 * HOUR, week: 44 * HOUR };     // read again, whoever opens it (scheduled)
+const CHART_ASKED = { day: 4 * HOUR, week: 8 * HOUR };       // the same, for a chart opened in the last 3 days
+const CHART_GAP = { day: 20 * HOUR, week: 5 * DAY };         // a change sooner than this is the same edition, corrected
+const CHART_AGAIN = 10 * 60 * 1000;                          // after a read that failed
+const ALL_SONGS = 50;
+const CHARTS_CACHE = { "Cache-Control": "public, max-age=300" };
+
+function chartsOf(place) {
+  const sp = place === "world" ? SPOTIFY_CHARTS.world : SPOTIFY_CHARTS.countries.find(c => c.code === place);
+  if (!sp) return [];
+  const page = id => `https://open.spotify.com/playlist/${id}`;
+  const list = [
+    { slug: "spotify", name: "Spotify Top 50", by: "Spotify", every: "day", list: sp.top50, size: 50, link: page(sp.top50) },
+    ...(place === "world" ? [] : [{ slug: "apple", name: "Apple Music Top 100", by: "Apple Music", every: "day", size: 100, link: `https://music.apple.com/${place}/new/top-charts/songs` }]),
+    ...OFFICIAL_CHARTS.charts.filter(c => c.place === place).map(c => ({ slug: c.slug, name: c.name, by: c.by, every: "week", list: c.id, size: c.size, link: c.link, official: true })),
+    { slug: "spotify-week", name: "Spotify Top Songs", by: "Spotify", every: "week", list: sp.weekly, size: 50, link: page(sp.weekly) },
+    ...(place === "world" || sp.itunes === false ? [] : [{ slug: "itunes", name: "iTunes Top 100", by: "iTunes Store", every: "day", size: 100, link: "https://www.apple.com/itunes/" }]),
+  ].filter(c => c.list || !("list" in c));
+  const own = list.find(c => c.official), of = list.filter(c => c.slug === "spotify" || c.slug === "apple" || c === own);
+  return of.length > 1 ? [{ slug: "all", name: "Every chart in one", by: "Spotiky", every: "day", of: of.map(c => c.slug), from: of.map(({ slug, by }) => ({ slug, by })), size: ALL_SONGS }, ...list] : list;
+}
+
+// A chart's songs in order: { songs: [{ id or null, title, artist }], edition, pending }
+async function readChart(place, def, env) {
+  if (def.list) {
+    const e = await embedEntity("playlist", def.list);
+    if (!e) throw new Error("Spotify didn't show the playlist");
+    const songs = spotifyListReply("playlist", def.list, e).tracks.map(t => ({ id: t.id, title: t.title, artist: t.artist }));
+    // some owners write the week or date in the playlist's name
+    const dated = def.official && String(e.name || "").match(/\b\d{1,2}\.\d{1,2}\.\d{4}\b|\b(?:week|vecka|woche)\s*\d{1,2}(?:\s*\/\s*\d{4})?/i);
+    return { songs, edition: dated ? dated[0] : null, pending: false };
+  }
+  const itunes = def.slug === "itunes";
+  const res = await fetch(itunes ? ITUNES_ALL(place) : APPLE_FEED(place), { headers: { "User-Agent": LRCLIB_AGENT } });
+  if (!res.ok) throw new Error(`Apple said ${res.status}`);
+  const feed = ((await res.json().catch(() => null)) || {}).feed || {};
+  const cut = v => String(v || "").trim().slice(0, 200), label = (o, k) => cut(o && o[k] && o[k].label);
+  const raw = itunes ? feed.entry : feed.results;
+  const songs = (Array.isArray(raw) ? raw : raw ? [raw] : []).slice(0, 100)
+    .map(e => (itunes ? { title: label(e, "im:name"), artist: label(e, "im:artist") } : { title: cut(e && e.name), artist: cut(e && e.artistName) })).filter(s => s.title && s.artist);
+  if (!songs.length) return { songs, edition: null, pending: false };
+  const { ids, pending } = await matchSongs(songs, env, place, CHART_SEARCHES);
+  const used = new Set();
+  return { songs: songs.map((s, i) => { const id = ids[i] && !used.has(ids[i]) ? ids[i] : null; if (id) used.add(id); return { id, ...s }; }), edition: null, pending };
+}
+
+// One name for a song whatever chart it's on; a second version of it on the same chart gets a number
+function chartKeys(songs) {
+  const n = new Map();
+  return songs.map(s => { const k = songKey(s), c = (n.get(k) || 0) + 1; n.set(k, c); return c > 1 ? `${k}#${c}` : k; });
+}
+
+// Several charts as one. A song gets points from each chart it's on, more the higher it is: 1 / (10 + its
+// place). So one at the top of two charts isn't sunk by a third that lacks it (an owner's playlist can miss
+// a few of its chart's songs), as an average place would.
+function combineCharts(charts) {
+  const songs = [], byId = new Map(), byKey = new Map();
+  for (const { slug, items } of charts) {
+    const keys = chartKeys(items);
+    items.forEach((s, i) => {
+      let song = (s.id && byId.get(s.id)) || byKey.get(keys[i]);
+      if (!song) songs.push(song = { id: s.id, title: s.title, artist: s.artist, on: {} });
+      if (song.on[slug]) return;
+      song.on[slug] = i + 1;
+      if (!song.id) song.id = s.id;
+      if (s.id) byId.set(s.id, song);
+      byKey.set(keys[i], song);
+    });
+  }
+  const points = s => Object.values(s.on).reduce((sum, place) => sum + 1 / (10 + place), 0);
+  for (const s of songs) s.points = points(s);
+  return songs.sort((a, b) => b.points - a.points)
+    .slice(0, ALL_SONGS).map(({ id, title, artist, on }) => ({ id, title, artist, on }));
+}
+
+const chartRows = async (db, place, slugs) => new Map(((await db.prepare(`SELECT * FROM charts WHERE key IN (${slugs.map(() => "?").join(",")})`)
+  .bind(...slugs.map(s => `${place}:${s}`)).all()).results || []).map(r => [r.key.split(":")[1], r]));
+
+// Reads one chart and keeps it. The row as it is now, or as it was when the chart can't be read.
+async function refreshChart(env, place, def, now = Date.now()) {
+  const db = env.DB, key = `${place}:${def.slug}`;
+  const old = await db.prepare("SELECT * FROM charts WHERE key = ?").bind(key).first();
+  let read = null;
+  try {
+    if (def.of) {
+      const rows = await chartRows(db, place, def.of), had = def.of.filter(s => rows.has(s) && rows.get(s).items);
+      if (had.length < 2) return old;
+      read = { songs: combineCharts(had.map(slug => ({ slug, items: JSON.parse(rows.get(slug).items) }))), edition: null, pending: false };
+    } else read = await readChart(place, def, env);
+  } catch (err) {
+    console.log(`Couldn't read the chart ${key}: ${err}`);
+  }
+  const was = old && old.items ? JSON.parse(old.items) : [];
+  if (!read || read.songs.length < Math.min(10, was.length || 1)) {
+    await db.prepare("INSERT INTO charts (key, tried) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET tried = excluded.tried").bind(key, now).run();
+    return old;
+  }
+  const keys = chartKeys(read.songs), wasKeys = chartKeys(was), same = keys.join("\n") === wasKeys.join("\n");
+  let { base = null, base_at = null, began = now, changed = now } = was.length ? old : {};
+  if (was.length && !same) {
+    changed = now;
+    if (now - began >= CHART_GAP[def.every]) { base = JSON.stringify(wasKeys); base_at = old.checked; began = now; }
+  }
+  // every song it has had since Spotiky began reading it: [first seen, best place, last seen], in days
+  const today = Math.floor(now / DAY), seen = new Map(Object.entries((old && old.seen && JSON.parse(old.seen)) || {}));
+  keys.forEach((k, i) => { const s = seen.get(k) || [today, i + 1, today]; seen.set(k, [s[0], Math.min(s[1], i + 1), today]); });
+  const kept = [...seen].sort((a, b) => b[1][2] - a[1][2]).slice(0, 400);
+  // Spotify's own lists say which ID a name has: kept, so Apple's charts find the same songs without a search
+  const names = def.list ? read.songs.map((s, i) => [keys[i], s.id]).filter(([k]) => !k.includes("#") && !(old && old.seen && seen.get(k)[0] < today)) : [];
+  if (names.length) {
+    await db.batch(names.map(([k, id]) => db.prepare(`INSERT INTO song_matches (key, id, via, checked) VALUES (?, ?, 'chart', ?)
+      ON CONFLICT (key) DO UPDATE SET id = excluded.id, via = excluded.via, checked = excluded.checked WHERE song_matches.id IS NULL`).bind(k, id, now)));
+  }
+  const top = read.songs.find(s => s.id), topWas = was.find(s => s.id);
+  let cover = old && old.cover && top && topWas && top.id === topWas.id ? old.cover : null;
+  if (!cover && top) cover = ((await factsOf(db, top.id).catch(() => null)) || {}).image || null;
+  const row = { key, items: JSON.stringify(read.songs), base, base_at, seen: JSON.stringify(Object.fromEntries(kept)), began, changed, checked: now, tried: now,
+    asked: (old && old.asked) || null, pending: read.pending ? 1 : 0, edition: read.edition, cover };
+  const cols = Object.keys(row);
+  await db.prepare(`INSERT INTO charts (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})
+    ON CONFLICT (key) DO UPDATE SET ${cols.filter(c => c !== "key" && c !== "asked").map(c => `${c} = excluded.${c}`).join(", ")}`).bind(...cols.map(c => row[c])).run();
+  return row;
+}
+// Some of a country's charts, and then the one that puts them together
+async function refreshCharts(env, place, defs) {
+  const all = chartsOf(place).find(d => d.of);
+  for (const def of defs) await refreshChart(env, place, def);
+  if (all && defs.some(d => all.of.includes(d.slug))) await refreshChart(env, place, all);
+}
+
+const chartLate = (row, def, now, keep) => !row || !row.items || now - row.checked > (row.pending ? Math.min(keep[def.every], ITUNES_RETRY) : keep[def.every]);
+const chartRested = (row, now) => !row || row.checked === row.tried || now - row.tried > CHART_AGAIN;   // not right after a failed read
+
+// The chart as pages get it. move: places up (a minus is down), "new", or "back" for a song it has had before
+function chartOut(row) {
+  const songs = JSON.parse(row.items), keys = chartKeys(songs), base = row.base ? new Map(JSON.parse(row.base).map((k, i) => [k, i + 1])) : null;
+  const seen = JSON.parse(row.seen || "{}"), began = Math.floor(row.began / DAY);
+  const move = (k, i) => (base.has(k) ? base.get(k) - (i + 1) : seen[k] && seen[k][0] < began ? "back" : "new");
+  const items = songs.map((s, i) => ({ rank: i + 1, id: s.id, title: s.title, artist: s.artist, ...(s.on ? { on: s.on } : {}), ...(base ? { move: move(keys[i], i) } : {}) }));
+  return { top: items.slice(0, 3), items: items.filter(s => s.id), missing: items.filter(s => !s.id).map(({ rank, title, artist }) => ({ rank, title, artist })), total: songs.length };
+}
+const chartAbout = (def, row) => ({ slug: def.slug, name: def.name, by: def.by, every: def.every, size: def.size, link: def.link || null, official: !!def.official, of: def.from || null,
+  ...(row && row.items ? { checked: row.checked, changed: row.changed, since: row.base ? row.base_at : null, edition: row.edition || null, cover: row.cover || null } : { loading: true }) });
+
+// Notes that people open these charts, at most every few hours: the ones they do are read more often
+const chartsAsked = (db, rows, now) => {
+  const late = rows.filter(r => r && (!r.asked || now - r.asked > 6 * HOUR)).map(r => r.key);
+  return late.length ? db.prepare(`UPDATE charts SET asked = ? WHERE key IN (${late.map(() => "?").join(",")})`).bind(now, ...late).run() : null;
+};
+const later = async (ctx, work) => { const p = Promise.resolve(work).catch(err => console.log(`charts: ${err}`)); if (ctx && ctx.waitUntil) ctx.waitUntil(p); else await p; };
+
+// GET /charts?place=ca: a country's charts with the top of each. One that hasn't been read yet says
+// loading and is read after the answer has gone; the page asks again.
+async function getCharts({ url, request, env, ctx }) {
+  if (!env.DB) return notSetUp();
+  const place = String(url.searchParams.get("place") || "").toLowerCase(), defs = chartsOf(place), now = Date.now();
+  if (!defs.length) return json({ error: "Spotiky has no charts for that place" }, 400);
+  const rows = await chartRows(env.DB, place, defs.map(d => d.slug));
+  const due = defs.filter(d => !d.of && chartLate(rows.get(d.slug), d, now, CHART_FRESH) && chartRested(rows.get(d.slug), now)).slice(0, 2);
+  if (due.length && await allow(env.DB, "charts:" + (await ipKey(request, env)), 120, HOUR)) await later(ctx, refreshCharts(env, place, due));
+  await later(ctx, chartsAsked(env.DB, [...rows.values()], now));
+  const charts = defs.map(d => {
+    const row = rows.get(d.slug), has = row && row.items;
+    if (!has && row && !chartRested(row, now)) return { ...chartAbout(d, null), loading: false, down: true };   // just tried, and it couldn't be read
+    return { ...chartAbout(d, row), ...(has ? { top: chartOut(row).top } : {}) };
+  });
+  return json({ place, name: CHART_PLACES.get(place), charts }, 200, charts.some(c => c.loading) ? NO_STORE : CHARTS_CACHE);
+}
+
+// GET /chart?place=ca&chart=apple: the whole chart
+async function getChart({ url, request, env, ctx }) {
+  if (!env.DB) return notSetUp();
+  const place = String(url.searchParams.get("place") || "").toLowerCase(), defs = chartsOf(place), def = defs.find(d => d.slug === url.searchParams.get("chart")), now = Date.now();
+  if (!def) return json({ error: "Spotiky doesn't have that chart" }, 404);
+  const rows = await chartRows(env.DB, place, defs.map(d => d.slug));
+  let row = rows.get(def.slug);
+  const parts = def.of ? defs.filter(d => def.of.includes(d.slug)) : [def];
+  const has = row && row.items && now - row.checked < 3 * DAY;
+  const due = parts.filter(d => (has ? chartLate(rows.get(d.slug), d, now, CHART_FRESH) : def.of ? !(rows.get(d.slug) || {}).items : true) && chartRested(rows.get(d.slug), now));
+  if (due.length || !has) {
+    const may = await allow(env.DB, "charts:" + (await ipKey(request, env)), 120, HOUR);
+    if (may && has) await later(ctx, refreshCharts(env, place, due.slice(0, 2)));
+    else if (may) {
+      await refreshCharts(env, place, due);
+      row = (await chartRows(env.DB, place, [def.slug])).get(def.slug) || row;
+    }
+  }
+  if (!row || !row.items) {
+    return json({ error: `${def.by === "Spotiky" ? "The charts aren't" : def.by + " isn't"} answering right now. Try again in a few minutes.`, ...(def.slug === "itunes" ? { ask: "apple", feed: ITUNES_ALL(place) } : {}) }, 503, NO_STORE);
+  }
+  await later(ctx, chartsAsked(env.DB, [row], now));
+  return json({ place, placeName: CHART_PLACES.get(place), ...chartAbout(def, row), ...chartOut(row), charts: defs.map(({ slug, name }) => ({ slug, name })) }, 200, CHARTS_CACHE);
+}
+
+// Every few minutes (wrangler.jsonc, "triggers"): the charts most overdue are read again
+async function keepCharts(env, now = Date.now(), most = 2) {
+  if (!env.DB) return [];
+  const read = () => env.DB.prepare("SELECT key, checked, tried, asked, pending, items IS NOT NULL AS items FROM charts").all();
+  const rows = new Map((((await read().catch(async () => { await upgradeDB(env.DB); return read(); })).results) || []).map(r => [r.key, r]));
+  const big = ["world", "us", "gb", "ca", "au", "de", "jp", "br", "mx", "fr", "in", "kr"], late = [];
+  for (const place of CHART_PLACES.keys()) {
+    for (const def of chartsOf(place)) {
+      const row = rows.get(`${place}:${def.slug}`);
+      if (def.of || !chartRested(row, now)) continue;
+      const asked = row && row.asked && now - row.asked < 3 * DAY, keep = Math.min((asked ? CHART_ASKED : CHART_ROUND)[def.every], row && row.pending ? HOUR : Infinity);   // pending: songs Spotify's search hasn't tried yet
+      const lateness = row && row.items ? (now - row.checked) / keep : 3 + (big.includes(place) ? big.length - big.indexOf(place) : 0);
+      if (lateness >= 1) late.push({ place, def, lateness });
+    }
+  }
+  const next = late.sort((a, b) => b.lateness - a.lateness).slice(0, most);
+  for (const { place, def } of next) await refreshCharts(env, place, [def]);
+  return next.map(n => `${n.place}:${n.def.slug}`);
+}
+
 // ---- Finding songs on Spotify by name ------------------------------------------------------------
 // In order: matches saved earlier (table song_matches), ListenBrainz's open matcher (all at once;
 // it knows most songs older than a few weeks), then Spotify's own search for what's left, when
@@ -3405,7 +3666,7 @@ const fold = s => String(s || "").normalize("NFKC").toLowerCase().replace(/[^\p{
 const leadArtist = a => String(a || "").split(/\s*,\s*|\s+&\s+|\s+(?:feat\.?|ft\.?|featuring|x|×|with|and)\s+/i)[0].trim() || String(a || "").trim();
 const songKey = s => `${fold(leadArtist(s.artist))}|${fold(plainTitle(s.title))}`;
 
-async function matchSongs(songs, env, country) {
+async function matchSongs(songs, env, country, budget = SEARCH_BUDGET) {
   const db = env.DB;
   const keys = songs.map(songKey);
   const ids = new Array(songs.length).fill(null);
@@ -3438,9 +3699,9 @@ async function matchSongs(songs, env, country) {
       const token = await spotifyAccess(env);
       let next = 0, spent = 0;
       const worker = async () => {
-        while (next < left.length && spent < SEARCH_BUDGET) {
+        while (next < left.length && spent < budget) {
           const i = left[next++];
-          const r = await spotifySearch(token, songs[i], country, () => (spent < SEARCH_BUDGET ? ++spent > 0 : false));
+          const r = await spotifySearch(token, songs[i], country, () => (spent < budget ? ++spent > 0 : false));
           done.add(i);
           if (r) ids[i] = r;
           found.push([keys[i], r, "spotify"]);
@@ -3904,7 +4165,7 @@ async function songsBatch({ url, env }) {
   for (const r of results || []) {
     if (now - r.checked < SONG_KEEP) {
       songs[r.id] = { name: r.title, artist: r.artist || null, image: r.image || null, duration: r.duration || null,
-        explicit: r.explicit == null ? null : !!r.explicit, artistId: r.artist_id || null };
+        explicit: r.explicit == null ? null : !!r.explicit, artistId: r.artist_id || null, ...(r.kind ? { kind: r.kind } : {}) };
     }
   }
   const hooks = {};
@@ -3926,12 +4187,12 @@ async function songsBatch({ url, env }) {
   return json({ songs, hooks, missing: ids.filter(id => !songs[id]) }, 200, { "Cache-Control": "public, max-age=300" });
 }
 
-const songWrite = (db, id, song) => db.prepare(`INSERT INTO songs (id, title, artist, image, duration, explicit, artist_id, checked) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+const songWrite = (db, id, song) => db.prepare(`INSERT INTO songs (id, title, artist, image, duration, explicit, artist_id, kind, checked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT (id) DO UPDATE SET title = excluded.title, artist = COALESCE(excluded.artist, songs.artist),
   image = COALESCE(excluded.image, songs.image), duration = COALESCE(excluded.duration, songs.duration),
-  explicit = COALESCE(excluded.explicit, songs.explicit), artist_id = COALESCE(excluded.artist_id, songs.artist_id), checked = excluded.checked`)
+  explicit = COALESCE(excluded.explicit, songs.explicit), artist_id = COALESCE(excluded.artist_id, songs.artist_id), kind = COALESCE(excluded.kind, songs.kind), checked = excluded.checked`)
   .bind(id, song.title, song.artist || null, song.image || null, song.duration || null, typeof song.explicit === "boolean" ? Number(song.explicit) : null,
-    song.artistId || null, Date.now());
+    song.artistId || null, song.kind || null, Date.now());
 async function keepSong(db, id, song) {
   const write = () => songWrite(db, id, song).run();
   try {
@@ -3971,9 +4232,11 @@ async function search({ url, request, env, ctx }) {
   const country = /^[a-z]{2}$/.test(cc) && cc !== "xx" ? cc : "us";
   const what = url.searchParams.get("what") === "artist" ? "artist" : "track";
   const key = `${what === "artist" ? "artist:" : ""}${country}|${q.toLowerCase()}`;
-  const kept = await db.prepare("SELECT items, via, at FROM searches WHERE q = ?").bind(key).first();
+  const found = (await db.prepare("SELECT q, items, via, at FROM searches WHERE q IN (?, ?)").bind(key, "podcast:" + key).all()).results || [];
+  const kept = found.find(r => r.q === key) || null, keptPods = found.find(r => r.q !== key);
+  const pods = (keptPods && parseList(keptPods.items)) || [];
   const old = (() => { try { const a = JSON.parse(kept.items); return Array.isArray(a) ? a : null; } catch (err) { return null; } })();
-  const answer = (songs, via) => json({ [what === "artist" ? "artists" : "songs"]: songs, via }, 200, { "Cache-Control": "public, max-age=300" });
+  const answer = (songs, via) => json({ [what === "artist" ? "artists" : "songs"]: songs, ...(pods.length ? { podcasts: pods } : {}), via }, 200, { "Cache-Control": "public, max-age=300" });
   if (old && Date.now() - kept.at < (kept.via === "spotify" ? SEARCH_KEEP : SEARCH_KEEP_APPLE)) return answer(old, kept.via);
   if (!(await allow(db, "search:" + (await ipKey(request, env)), SEARCH_PER_HOUR, HOUR)) && !(await allowRoom(db, "search", url))) {
     return json({ error: "Too many searches from here. Paste the song's Spotify link instead, or try again in a while." }, 429);
@@ -3982,7 +4245,9 @@ async function search({ url, request, env, ctx }) {
   const app = searchApp(env);
   if (app && !searchPaused(env)) {
     try {
-      songs = await spotifyFind(env, q, country, what);
+      const fresh = [];
+      songs = await spotifyFind(env, q, country, what, fresh);
+      pods.splice(0, pods.length, ...fresh);
     } catch (err) {
       if (!(err instanceof SearchStop)) throw err;
       searchPause = { app: `${app.id}:${app.secret}`, until: Date.now() + (err.state === "busy" ? 30000 : 5 * 60000) };
@@ -3998,7 +4263,11 @@ async function search({ url, request, env, ctx }) {
   }
   const writes = [db.prepare(`INSERT INTO searches (q, items, via, at) VALUES (?, ?, ?, ?)
     ON CONFLICT (q) DO UPDATE SET items = excluded.items, via = excluded.via, at = excluded.at`).bind(key, JSON.stringify(songs), via, Date.now())];
-  if (via === "spotify" && what === "track") for (const song of songs) writes.push(songWrite(db, song.id, song));   // so GET /songs knows them
+  if (via === "spotify" && what === "track") {
+    for (const song of songs) writes.push(songWrite(db, song.id, song));   // so GET /songs knows them
+    writes.push(db.prepare(`INSERT INTO searches (q, items, via, at) VALUES (?, ?, ?, ?)
+      ON CONFLICT (q) DO UPDATE SET items = excluded.items, via = excluded.via, at = excluded.at`).bind("podcast:" + key, JSON.stringify(pods), via, Date.now()));
+  }
   if (Math.random() < 0.02) writes.push(db.prepare("DELETE FROM searches WHERE at < ?").bind(Date.now() - 2 * SEARCH_KEEP));
   const keep = db.batch(writes).catch(err => console.log(`search: couldn't keep the answer for "${q}": ${err}`));
   if (ctx && ctx.waitUntil) ctx.waitUntil(keep); else await keep;
@@ -4025,22 +4294,27 @@ async function searchFromBrowser({ body, request, env }) {
 
 // Spotify's search, as the songs it found. A token that ran out early is asked for again, a
 // country Spotify isn't in is searched without a market, and a 502 or 503 is tried once more.
-async function spotifyFind(env, q, country, what = "track") {
-  let market = country.toUpperCase();
-  for (let attempt = 0; attempt < 3; attempt++) {
+// With pods (a list), the podcasts and episodes found in the same request go in it. Should Spotify
+// refuse to look for those, it's asked for the songs alone, and for a day podcasts aren't asked for.
+let podsRefused = 0;
+async function spotifyFind(env, q, country, what = "track", pods = null) {
+  let market = country.toUpperCase(), withPods = !!pods && what === "track" && Date.now() > podsRefused;
+  for (let attempt = 0; attempt < 5; attempt++) {
     const token = await spotifyAccess(env);
-    const ask = () => fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: what, limit: String(SEARCH_SONGS), ...(market ? { market } : {}) })}`,
+    const ask = () => fetch(`${SPOTIFY_API}/search?${new URLSearchParams({ q, type: withPods ? "track,show,episode" : what, limit: String(SEARCH_SONGS), ...(market ? { market } : {}) })}`,
       { headers: { "Authorization": `Bearer ${token}` } });
     let res = await ask();
     if (res.status >= 500) {
       await new Promise(done => setTimeout(done, 300));
       res = await ask();
     }
-    if (res.status === 401) { searchToken = null; continue; }
+    if (res.status === 401 && attempt < 2) { searchToken = null; continue; }
+    if (withPods && (res.status === 400 || res.status === 403)) { withPods = false; podsRefused = Date.now() + DAY; continue; }
     if (res.status === 400 && market) { market = ""; continue; }
     if (res.status === 429) throw new SearchStop("busy");
     if (!res.ok) throw new SearchStop(`refused ${res.status}`);
     const data = await res.json().catch(() => null);
+    if (withPods) pods.push(...podcastsIn(data, "show"), ...podcastsIn(data, "episode"));
     const list = data && data[what === "artist" ? "artists" : "tracks"];
     const found = list && Array.isArray(list.items) ? list.items : [];
     const had = new Set();
@@ -4064,6 +4338,15 @@ async function spotifyFind(env, q, country, what = "track") {
     });
   }
   throw new SearchStop("token expired");
+}
+
+// The first two podcasts, or episodes, a search found
+function podcastsIn(data, kind) {
+  const list = data && data[kind + "s"], items = list && Array.isArray(list.items) ? list.items : [];
+  return items.filter(p => p && ID_RE.test(p.id || "") && p.name).slice(0, 2).map(p => {
+    const pictures = (Array.isArray(p.images) ? p.images : []).filter(i => i && SPOTIFY_IMAGE_RE.test(i.url || "")).sort((a, b) => (a.width || 0) - (b.width || 0));
+    return { kind, id: p.id, title: String(p.name).slice(0, 200), thumb: (pictures[0] || {}).url || null, duration: Number.isFinite(p.duration_ms) ? Math.round(p.duration_ms / 1000) : null };
+  });
 }
 
 // Apple's search, for when Spotify's isn't there: names from the iTunes Store, IDs from the matcher
@@ -4511,6 +4794,7 @@ function partsOf(votes) {
   return out;
 }
 
+const NO_PODCASTS = "Rooms play songs, not podcasts";
 async function liveSend({ body, request, env }) {
   if (!env.DB) return notSetUp();
   const db = env.DB;
@@ -4556,6 +4840,7 @@ async function liveSend({ body, request, env }) {
     if (!chat && !(await allow(db, `new:${room.code}:${ip}`, NEW_PER_HOUR, HOUR))) return json({ error: "Too many songs sent from here. Try again in a while." }, 429);
     const facts = await factsOf(db, track);
     if (!facts) return json({ error: "Spotify doesn't know this song" }, 404);
+    if (facts.kind === "episode") return json({ error: NO_PODCASTS }, 400);
     await db.prepare(`INSERT INTO room_songs (room, track, title, artist, image, duration, state, at) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?)
       ON CONFLICT (room, track) DO NOTHING`).bind(room.code, track, facts.title, facts.artist, facts.image, facts.duration, now).run();
   }
@@ -4612,6 +4897,7 @@ async function hostSong({ db, body, track, code, now }) {
   if (!row) {
     const facts = await factsOf(db, track);
     if (!facts) return { error: "Spotify doesn't know this song", status: 404 };
+    if (facts.kind === "episode") return { error: NO_PODCASTS };
     await db.prepare(`INSERT INTO room_songs (room, track, title, artist, image, duration, state, at) VALUES (?, ?, ?, ?, ?, ?, 'passed', ?)
       ON CONFLICT (room, track) DO NOTHING`).bind(code, track, facts.title, facts.artist, facts.image, facts.duration, now).run();
     row = await get();
@@ -4812,7 +5098,8 @@ async function songsFor(itemsOrId, db) {
 // A song's title and artists. The title comes from Spotify's oEmbed API (the embed page
 // stopped carrying a <title>); the artists come from the embed page.
 async function songInfo(id) {
-  const [oembed, html] = await Promise.all([oembedTitle(id), embedPage(id)]);
+  const [oembed, html] = await Promise.all([oembedTitle(id), embedPage(id)]), episode = episodeIn(html);
+  if (episode && episode.title) return { title: episode.title, artist: episode.artist };
   const title = oembed || (html && titleIn(html));
   return title ? { title, artist: (html && artistsIn(html)) || null } : null;
 }
@@ -4822,25 +5109,160 @@ async function oembedTitle(id) {
   return data && typeof data.title === "string" && data.title.trim() ? data.title.trim() : null;
 }
 
-// Spotify's oEmbed answer for a song: its title and a 300px cover
+// Spotify's oEmbed answer for a song or an episode: its title and a 300px cover
 async function oembedData(id) {
-  try {
-    const page = encodeURIComponent(`https://open.spotify.com/track/${id}`);
-    const res = await fetch(`https://open.spotify.com/oembed?url=${page}`, { headers: { "User-Agent": UA } });
-    return res.ok ? await res.json() : null;
-  } catch (err) {
-    return null;
+  for (const type of ["track", "episode"]) {
+    try {
+      const page = encodeURIComponent(`https://open.spotify.com/${type}/${id}`);
+      const res = await fetch(`https://open.spotify.com/oembed?url=${page}`, { headers: { "User-Agent": UA } });
+      if (res.ok) return await res.json();
+      if (res.status !== 404) return null;
+    } catch (err) {
+      return null;
+    }
   }
+  return null;
 }
 
-// The public embed page: it carries the preview MP3 and the artists
+// The public embed page: it carries the preview MP3 and the artists. For an ID that isn't a song's,
+// Spotify answers 200 with "Page not found" in the page's data; it may be a podcast episode's.
+const NOT_THERE = /"pageProps":\s*\{"status":4\d\d/;
 async function embedPage(id) {
-  try {
-    const res = await fetch(`https://open.spotify.com/embed/track/${id}`, { headers: { "User-Agent": UA } });
-    return res.ok ? await res.text() : null;
-  } catch (err) {
-    return null;
+  for (const type of ["track", "episode"]) {
+    try {
+      const res = await fetch(`https://open.spotify.com/embed/${type}/${id}`, { headers: { "User-Agent": UA } });
+      const html = res.ok ? await res.text() : null;
+      if (html && !NOT_THERE.test(html)) return html;
+      if (!html && res.status !== 404) return null;
+    } catch (err) {
+      return null;
+    }
   }
+  return null;
+}
+
+// ---- Podcasts ----------------------------------------------------------------------------------------
+// An episode's ID looks like a song's (22 letters and digits) and never is one, so episodes go
+// wherever songs do: links, lists and codes hold the bare ID, and looking it up says which it is
+// (kind "episode"). Its "artist" is its podcast's name. Best parts, trending, live rooms and Party
+// Mode are for songs; an episode has chapters instead, read from the times in its description.
+// Spotify's embed page data for one song or episode
+function embedData(html) {
+  const m = String(html || "").match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+  try { return m ? JSON.parse(m[1]).props.pageProps.state.data.entity || null : null; } catch (err) { return null; }
+}
+const largest = list => (Array.isArray(list) ? list : []).filter(i => i && SPOTIFY_IMAGE_RE.test(i.url || ""))
+  .sort((a, b) => (b.maxWidth || b.width || 0) - (a.maxWidth || a.width || 0))[0] || null;
+// The episode an embed page is for, or null when it's a song's page
+function episodeIn(html) {
+  if (!html || !/"type":\s*"episode"/.test(html)) return null;
+  const e = embedData(html);
+  if (!e || e.type !== "episode") return null;
+  const image = largest(e.relatedEntityCoverArt), show = String(e.relatedEntityUri || "").match(/^spotify:show:([A-Za-z0-9]{22})$/);
+  const high = String((e.audioPreview || {}).url || "").match(/\/clip_(\d{1,8})_(\d{1,8})\./);   // Spotify's highlight, in milliseconds, for shows it hosts
+  return { title: String(e.name || e.title || "").trim().slice(0, 200) || null, artist: String(e.subtitle || "").trim().slice(0, 200) || null,
+    image: image ? image.url : null, duration: Math.round((Number(e.duration) || 0) / 1000) || null, explicit: typeof e.isExplicit === "boolean" ? e.isExplicit : null,
+    artistId: null, kind: "episode", show: show ? show[1] : null,
+    highlight: high && Number(high[2]) > Number(high[1]) ? { start: Math.round(high[1] / 1000), end: Math.round(high[2] / 1000) } : null };
+}
+
+// Chapters from a description, whose lines come run together: "(00:00) - Intro(03:04) - Sponsors",
+// "00:00:00 Start00:00:32 Intro". The longest run of three or more rising times, from near the start.
+function chaptersIn(text, duration) {
+  const s = String(text || ""), found = [];
+  for (const m of s.matchAll(/(?<![\d:])[([]?((?:\d{1,2}:)?\d{1,2}:\d{2})[)\]]?(?![\d:])/g)) {
+    found.push({ at: m[1].split(":").reduce((n, p) => n * 60 + Number(p), 0), from: m.index, to: m.index + m[0].length });
+  }
+  let best = [], run = [];
+  for (const f of found) {
+    if (duration && f.at >= duration) continue;
+    run = run.length && f.at > run[run.length - 1].at ? [...run, f] : [f];
+    if (run.length > best.length) best = run;
+  }
+  if (best.length < 3 || best[0].at > 600) return [];
+  const usual = [];
+  return best.slice(0, 100).map((c, i, all) => {
+    const next = all[i + 1];
+    let title = s.slice(c.to, next ? next.from : c.to + 400).replace(/[\s\u200b-\u200f\u2060\ufeff]+/g, " ").replace(/^[\s\-–—:|•.]+/, "").replace(/[\s\-–—|•]+$/, "");
+    if (!next) {   // after the last one comes the rest of the description
+      title = title.split(/https?:|www\.|\blearn more\b|\bdisclaimer\b|\bfollow\b|\bsubscribe\b|\bsponsors?:|\bcredits?:|\bnote:|\bthis is a public episode\b|\s[-–—]{2,}|\s#\w/i)[0]
+        .split(/\b[A-Z][A-Z ]{5,}:|(?<=[a-z.!?)])(?=(?:Follow|Thank|Get|Check|Sign|Join|Watch|Listen|Visit|Music|Email|Support|Produced|Links?|Our|If you)\b)/)[0].trim();
+      const most = Math.max(40, ...usual);
+      if (title.length > most) title = title.slice(0, most).replace(/\s+\S*$/, "") + "…";
+    }
+    usual.push(title.length);
+    return { at: c.at, title: title.slice(0, 140) };
+  }).filter(c => c.title);
+}
+
+// The description of an episode, whole, from its page's head on open.spotify.com
+const episodeText = async id => {
+  const m = await headOf(`https://open.spotify.com/episode/${id}`, /<meta name="description" content="([^"]*)"/);
+  return m ? entities(m[1]) : null;
+};
+const EPISODE_KEEP = 7 * DAY;
+const episodeWrite = (db, id, chapters, highlight) => db.prepare(`INSERT INTO episodes (id, chapters, high_start, high_end, checked) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT (id) DO UPDATE SET chapters = excluded.chapters, high_start = COALESCE(excluded.high_start, episodes.high_start),
+  high_end = COALESCE(excluded.high_end, episodes.high_end), checked = excluded.checked`)
+  .bind(id, JSON.stringify(chapters), highlight ? highlight.start : null, highlight ? highlight.end : null, Date.now());
+
+// GET /episode?id=ID → { id, chapters: [{ at, title }], highlight: { start, end } | null }
+async function getEpisode({ url, request, env }) {
+  if (!env.DB) return notSetUp();
+  const db = env.DB, id = String(url.searchParams.get("id") || "");
+  if (!ID_RE.test(id)) return json({ error: "That isn't a podcast episode" }, 400);
+  const reply = (chapters, highlight) => json({ id, chapters, highlight }, 200, { "Cache-Control": "public, max-age=3600" });
+  const kept = await db.prepare("SELECT * FROM episodes WHERE id = ?").bind(id).first();
+  const old = kept && [parseList(kept.chapters) || [], kept.high_start != null ? { start: kept.high_start, end: kept.high_end } : null];
+  if (kept && Date.now() - kept.checked < EPISODE_KEEP) return reply(...old);
+  if (!(await allow(db, "episode:" + (await ipKey(request, env)), 240, HOUR))) {
+    return old ? reply(...old) : json({ error: "Too many episodes looked up from here. Try again in a while." }, 429);
+  }
+  const [html, text] = await Promise.all([embedPage(id), episodeText(id)]);
+  const e = episodeIn(html);
+  if (!e || text == null) return old ? reply(...old) : json({ error: e || !html ? "Spotify isn't answering right now. Try again in a moment." : "That isn't a podcast episode" }, e || !html ? 502 : 404, NO_STORE);
+  const chapters = chaptersIn(text, e.duration);
+  await db.batch([songWrite(db, id, e), episodeWrite(db, id, chapters, e.highlight)]);
+  return reply(chapters, e.highlight);
+}
+
+// A podcast's newest episodes (Spotify's page for it lists about 12, each with its description), or
+// just the newest, from its embed page, when that page doesn't say
+async function showEpisodes(id) {
+  let page = null;
+  try {
+    const res = await fetch(`https://open.spotify.com/show/${id}`, { headers: { "User-Agent": UA } });
+    page = res.ok ? await res.text() : null;
+  } catch (err) { /* the embed page, then */ }
+  const at = page ? page.indexOf('<script id="initialState"') : -1, from = at < 0 ? -1 : page.indexOf(">", at) + 1;
+  try {
+    const state = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(page.slice(from, page.indexOf("</script>", from))), c => c.charCodeAt(0))));
+    const show = state.entities.items[`spotify:show:${id}`], list = Object.values(show).find(v => v && Array.isArray(v.items) && v.items.some(i => i && i.entity));
+    const name = String(show.name || "").slice(0, 200), cover = largest((show.coverArt || {}).sources), episodes = [];
+    for (const { entity } of list.items) {
+      const e = entity && entity.data, m = String((e && e.uri) || "").match(/^spotify:episode:([A-Za-z0-9]{22})$/);
+      if (!m || !e.name || (e.playability && e.playability.playable === false)) continue;
+      const image = largest((e.coverArt || {}).sources) || cover, duration = Math.round(((e.duration || {}).totalMilliseconds || 0) / 1000) || null;
+      episodes.push({ id: m[1], title: String(e.name).trim().slice(0, 200), artist: name || null, image: image ? image.url : null, duration, kind: "episode",
+        chapters: chaptersIn(e.description, duration) });
+    }
+    if (episodes.length) return { name, image: cover ? { url: cover.url } : null, total: Number(list.totalCount) || episodes.length, episodes };
+  } catch (err) { /* a page that doesn't say what it did */ }
+  try {
+    const res = await fetch(`https://open.spotify.com/embed/show/${id}`, { headers: { "User-Agent": UA } });
+    const html = res.ok ? await res.text() : null, e = episodeIn(html), uri = String(((html && embedData(html)) || {}).uri || "").match(/^spotify:episode:([A-Za-z0-9]{22})$/);
+    if (e && e.title && uri) return { name: e.artist || "", image: e.image ? { url: e.image } : null, total: null, episodes: [{ id: uri[1], title: e.title, artist: e.artist, image: e.image, duration: e.duration, kind: "episode" }] };
+  } catch (err) { /* nothing, then */ }
+  return null;
+}
+async function showList(id, env) {
+  const show = await showEpisodes(id);
+  if (!show) return json({ error: "Spotify doesn't show this podcast" }, 404);
+  if (env.DB) {   // kept, so its episodes' names, covers and chapters come in one answer
+    const writes = show.episodes.flatMap(e => [songWrite(env.DB, e.id, e), ...(e.chapters ? [episodeWrite(env.DB, e.id, e.chapters, null)] : [])]);
+    await env.DB.batch(writes).catch(async () => { await upgradeDB(env.DB); await env.DB.batch(writes); });
+  }
+  return json({ type: "show", id, name: show.name, by: "", image: show.image, total: show.total, tracks: show.episodes.map(({ chapters, ...e }) => e) }, 200, { "Cache-Control": "public, max-age=600" });
 }
 
 // The title on an embed page, for when oEmbed doesn't answer
@@ -4908,6 +5330,9 @@ function wordFor(code, words) {
 
 // A song's title, artists, cover and length, from its oEmbed answer and its embed page
 function factsFrom(oe, html) {
+  const episode = episodeIn(html);
+  if (episode && episode.title) return { ...episode, image: episode.image || (coverFrom(oe) || {}).url || null };
+  if (!html && oe && /\/embed\/episode\//.test(oe.iframe_url || "")) return { title: oe.title, artist: null, image: (coverFrom(oe) || {}).url || null, duration: null, explicit: null, artistId: null, kind: "episode" };
   const title = (oe && typeof oe.title === "string" && oe.title.trim()) || (html && titleIn(html));
   const cover = (html && coverIn(html)) || coverFrom(oe);
   return { title: title || null, artist: (html && artistsIn(html)) || null, image: (cover && cover.url) || null, duration: (html && durationIn(html)) || null,
@@ -4917,7 +5342,7 @@ const explicitIn = html => { const m = html.match(/"isExplicit":\s*(true|false)/
 const artistIdIn = html => { const m = html.match(/spotify:artist:([A-Za-z0-9]{22})/) || html.match(/open\.spotify\.com\/artist\/([A-Za-z0-9]{22})/); return m ? m[1] : null; };
 // The same for a song by its ID: what's kept in the table songs, else read from Spotify and kept
 async function factsOf(db, id) {
-  const known = await db.prepare("SELECT title, artist, image, duration FROM songs WHERE id = ?").bind(id).first();
+  const known = await db.prepare("SELECT title, artist, image, duration, kind FROM songs WHERE id = ?").bind(id).first();
   if (known && known.title) return known;
   const [oe, html] = await Promise.all([oembedData(id), embedPage(id)]);
   const song = factsFrom(oe, html);
@@ -4965,6 +5390,7 @@ async function preview(url, env, ctx) {
       duration: song.duration,
       explicit: song.explicit,
       artistId: song.artistId,
+      ...(song.kind ? { kind: song.kind } : {}),
       source: previewUrl ? "embed" : null,
     });
   } catch (err) {
@@ -5279,6 +5705,11 @@ function pageRoute(url) {
     const tag = genreTag(tagged[1].replace(/\+/g, " "));
     return tag ? { kind: "tag", tag } : null;
   }
+  const real = path.match(/^\/charts\/(world|[a-z]{2})(?:\/([a-z0-9-]{2,30}))?\/?$/i);
+  if (real && CHART_PLACES.has(real[1].toLowerCase())) {
+    const place = real[1].toLowerCase(), def = chartsOf(place).find(d => d.slug === (real[2] || "").toLowerCase());
+    return real[2] && !def ? null : { kind: "place", place, def: def || null };
+  }
   const chart = path.match(/^\/charts\/([a-z0-9-]{1,80})\/?$/);
   if (chart) return { kind: "chart", slug: chart[1] };
   if (/^\/live\/?$/i.test(path)) return { kind: "page", card: LIVE_CARD };
@@ -5287,7 +5718,7 @@ function pageRoute(url) {
   if (party) return { kind: "party", id: party[1], n: url.searchParams.get("n"), c: url.searchParams.get("c") };
   const live = path.match(/^\/live\/([0-9a-z]{4,6})(?:\/screen)?\/?$/i);
   if (live) return { kind: "live", code: live[1].toLowerCase() };
-  const album = path.match(/^\/(album|artist)\/([a-zA-Z0-9]{22})\/?$/);   // open.spotify.com/album/ID with f→k
+  const album = path.match(/^\/(album|artist|show)\/([a-zA-Z0-9]{22})\/?$/);   // open.spotify.com/album/ID with f→k
   if (album) return { kind: "spotify", type: album[1], id: album[2] };
   const pl = path.match(/^\/playlist(?:\/(.*))?$/i);
   if (pl) {
@@ -5301,8 +5732,8 @@ function pageRoute(url) {
   }
   const coded = stripVS(full).match(CODE_IN_PATH_RE);
   if (coded) return { kind: "code", code: coded[1], ...codeRangeIn(coded[2]) };
-  const track = full.match(/^\/track\/([a-zA-Z0-9]{22})/);
-  if (track) return { kind: "track", id: track[1], ...rangeIn(full.slice(track[0].length)) };
+  const track = full.match(/^\/(track|episode)\/([a-zA-Z0-9]{22})/);
+  if (track) return { kind: "track", id: track[2], episode: track[1] === "episode", ...rangeIn(full.slice(track[0].length)) };
   // The oldest links: spotiky.com/?track=ID&t=83
   const old = path === "/" && url.searchParams.get("track");
   const oldId = old && (old.match(/(?:track[/:])([a-zA-Z0-9]{22})/) || old.match(/^([a-zA-Z0-9]{22})$/));
@@ -5340,6 +5771,7 @@ async function previewFor(route, env, request) {
   if (route.kind === "spotify") return spotifyListCard(route);
   if (route.kind === "party") return partyCard(route, env, request);
   if (route.kind === "chart") return chartCard(route.slug);
+  if (route.kind === "place") return placeCard(route, env.DB);
   if (route.kind === "genre" || route.kind === "tag") return genreCard(route, db);
   if (!db) throw new Error("No database");
   if (route.kind === "code") {
@@ -5360,14 +5792,14 @@ async function previewFor(route, env, request) {
   return playlistCard(route.pieces, db, null, hashOf(route.pieces.join(",")));
 }
 
-async function trackCard({ id, start, end }, linkCode, db) {
+async function trackCard({ id, start, end, episode }, linkCode, db) {
   const [song, codes] = await Promise.all([songDetails(id), db ? songCodesFor(db, id).catch(() => []) : []]);
   const shown = [];
   for (const c of [linkCode, ...codes]) if (c && !shown.some(s => canon(s) === canon(c))) shown.push(c);
   const description = [clipText(start, end), ...shown].join(" · ");
-  if (!song) return { type: "music.song", title: "Play this song on Spotiky", description, color: GREEN };
+  if (!song) return { type: episode ? "website" : "music.song", title: `Play this ${episode ? "episode" : "song"} on Spotiky`, description, color: GREEN };
   return {
-    type: "music.song",
+    type: song.kind === "episode" ? "website" : "music.song",
     title: song.title,
     description,
     author: song.artist ? { name: song.artist, url: song.artistUrl } : null,
@@ -5423,6 +5855,11 @@ async function profileCard(db, handle) {
 // While the song details are still on their way, a card that needs none of them
 // spotiky.com/playlist/<Spotify ID> and /album/<ID>: a Spotify playlist or album, each song at its best part
 async function spotifyListCard({ type, id }) {
+  if (type === "show") {
+    const show = await showEpisodes(id);
+    return show && { type: "website", title: show.name || "A podcast", description: ["Its newest episodes, from any moment", show.episodes[0].title].join(" · "),
+      image: show.image ? { ...show.image, alt: `Cover of ${show.name || "the podcast"}` } : null, color: GREEN };
+  }
   const e = await embedEntity(type, id);
   if (!e) return null;
   const list = spotifyListReply(type, id, e);
@@ -5433,6 +5870,20 @@ async function spotifyListCard({ type, id }) {
     title: list.name ? `${list.name}, the best parts` : "The best parts of a Spotify " + type,
     description: [`${type === "artist" ? "Top " : ""}${n} ${n === 1 ? "song" : "songs"}, each at its best part`, first].filter(Boolean).join(" · "),
     image: list.image ? { ...list.image, alt: `${type === "artist" ? "Photo" : "Cover"} of ${list.name || "the " + type}` } : null,
+    color: GREEN,
+  };
+}
+
+// spotiky.com/charts/<country> and /charts/<country>/<chart>: the chart as last read, its top three named
+async function placeCard({ place, def }, db) {
+  const where = CHART_PLACES.get(place), defs = chartsOf(place), show = def || defs[0];
+  const row = db ? (await chartRows(db, place, [show.slug]).catch(() => new Map())).get(show.slug) : null;
+  const top = row && row.items ? JSON.parse(row.items).slice(0, 3).map((s, i) => `${i + 1}. ${s.title} – ${s.artist}`).join("\n") : "";
+  return {
+    type: "music.playlist",
+    title: def ? `${def.name}, ${place === "world" ? "worldwide" : where}` : place === "world" ? "The world’s charts" : `The charts in ${/^(United|Netherlands|Philippines|Czech R|Dominican R)/.test(where) ? "the " : ""}${where}`,
+    description: text(top, 300) || defs.filter(d => !d.of).map(d => d.name).join(" · "),
+    image: row && row.cover ? { url: row.cover, alt: "Cover of the number one song" } : null,
     color: GREEN,
   };
 }
@@ -5487,7 +5938,7 @@ function fallbackCard(route) {
   if (route.kind === "party") return { type: "music.playlist", title: "A long playlist? Here are the good parts.", description: "A short mix of a Spotify playlist's best parts: shuffled, no song twice.", color: GREEN };
   if (route.kind === "profile") return { type: "profile", title: `@${route.handle} on Spotiky`, description: "Playlists and clips on Spotiky.", color: GREEN };
   if (route.kind === "track" || route.kind === "code") {
-    return { type: "music.song", title: "Play this song on Spotiky", description: [clipText(route.start, route.end), route.code].filter(Boolean).join(" · "), color: GREEN };
+    return { type: route.episode ? "website" : "music.song", title: `Play this ${route.episode ? "episode" : "song"} on Spotiky`, description: [clipText(route.start, route.end), route.code].filter(Boolean).join(" · "), color: GREEN };
   }
   return { type: "music.playlist", title: "A Spotiky playlist", description: "Songs and clips that play one after another.", color: GREEN };
 }
@@ -5591,7 +6042,11 @@ async function cachedSong(id) {
 }
 
 async function songFromSpotify(id) {
-  const [oe, html] = await Promise.all([oembedData(id), embedPage(id)]);
+  const [oe, html] = await Promise.all([oembedData(id), embedPage(id)]), episode = episodeIn(html);
+  if (episode && episode.title) {
+    return { title: episode.title, artist: episode.artist, artistUrl: episode.show ? `https://open.spotify.com/show/${episode.show}` : null,
+      image: episode.image ? { url: episode.image } : coverFrom(oe), color: colorIn(html) || null, kind: "episode" };
+  }
   const title = (oe && typeof oe.title === "string" && oe.title.trim()) || (html && titleIn(html));
   if (!title) return null;
   return {
